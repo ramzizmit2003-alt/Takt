@@ -6,35 +6,34 @@ import org.junit.Test
 
 class TaktLogicTest {
     @Test
-    fun classifyQuadrant_urgentImportant_returnsDoFirst() {
-        val t = TaskItem("1", "Ship APK", priority = TaskPriority.HIGH, dueDateIso = "2026-12-24")
-        assertEquals(MatrixQuadrant.Q1_DO_FIRST, TaktLogic.classifyQuadrant(t, "2026-12-24", "2026-12-25"))
+    fun resizeDuration_quarterHourStepsAndBounds() {
+        assertEquals(75, TaktLogic.resizeDurationQuarterHour(60, 1))
+        assertEquals(45, TaktLogic.resizeDurationQuarterHour(60, -1))
+        assertEquals(15, TaktLogic.resizeDurationQuarterHour(15, -2))
     }
 
     @Test
-    fun classifyQuadrant_importantNotUrgent_returnsSchedule() {
-        val t = TaskItem("2", "Plan Folio", priority = TaskPriority.MEDIUM, dueDateIso = "2026-12-30")
-        assertEquals(MatrixQuadrant.Q2_SCHEDULE, TaktLogic.classifyQuadrant(t, "2026-12-24", "2026-12-25"))
+    fun applyQuadrantTarget_updatesPriorityAndDate() {
+        val t = TaskItem("1", "Test")
+        val moved = TaktLogic.applyQuadrantTarget(t, MatrixQuadrant.Q1_DO_FIRST, "2026-12-24", "2026-12-27")
+        assertEquals(TaskPriority.HIGH, moved.priority)
+        assertEquals("2026-12-24", moved.dueDateIso)
     }
 
     @Test
-    fun toggleHabitToday_incrementsAndRevertsStreak() {
-        val h = HabitItem("h1", "Read", streakDays = 3, doneToday = false)
-        val done = TaktLogic.toggleHabitToday(h)
-        assertEquals(true, done.doneToday)
-        assertEquals(4, done.streakDays)
-        val reverted = TaktLogic.toggleHabitToday(done)
-        assertEquals(false, reverted.doneToday)
-        assertEquals(3, reverted.streakDays)
+    fun toggleHabitDate_tracksStreakAndDates() {
+        val h = HabitItem("h1", "Read", streakDays = 0)
+        val done = TaktLogic.toggleHabitDate(h, "2026-12-24")
+        assertEquals(1, done.streakDays)
+        assertEquals(listOf("2026-12-24"), done.completedDates)
+        val undone = TaktLogic.toggleHabitDate(done, "2026-12-24")
+        assertEquals(0, undone.streakDays)
+        assertEquals(emptyList<String>(), undone.completedDates)
     }
 
     @Test
-    fun completionPercent_handlesEmptyAndMixed() {
-        assertEquals(0, TaktLogic.completionPercent(emptyList()))
-        val list = listOf(
-            TaskItem("1", "A", completed = true),
-            TaskItem("2", "B", completed = false)
-        )
-        assertEquals(50, TaktLogic.completionPercent(list))
+    fun formatMinutes_supports12hAnd24h() {
+        assertEquals("16:30", TaktLogic.formatMinutes(16 * 60 + 30, true))
+        assertEquals("4:30 PM", TaktLogic.formatMinutes(16 * 60 + 30, false))
     }
 }

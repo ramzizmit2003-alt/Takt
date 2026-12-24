@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Takt</string>
+    <string name="widget_name">Takt Week &amp; Progress</string>
 </resources>
