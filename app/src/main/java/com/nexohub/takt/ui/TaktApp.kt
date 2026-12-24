@@ -202,22 +202,24 @@ fun TaktApp(repository: TaktRepository) {
                             )
                         }
                         if (overflowTabs.isNotEmpty()) {
-                            Box {
-                                NavigationBarItem(
-                                    selected = overflowTabs.any { it.id == activeTabId },
-                                    onClick = { showOverflowMenu = true },
-                                    icon = { Icon(Icons.Rounded.MoreHoriz, contentDescription = "More") },
-                                    label = { Text(if (isEn) "More" else "المزيد", fontSize = 11.sp) }
-                                )
-                                DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
-                                    overflowTabs.forEach { tab ->
-                                        DropdownMenuItem(
-                                            text = { Text(if (isEn) tab.labelEn else tab.labelAr) },
-                                            onClick = { activeTabId = tab.id; showOverflowMenu = false }
-                                        )
+                            NavigationBarItem(
+                                selected = overflowTabs.any { it.id == activeTabId },
+                                onClick = { showOverflowMenu = true },
+                                icon = {
+                                    Box {
+                                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "More")
+                                        DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                                            overflowTabs.forEach { tab ->
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isEn) tab.labelEn else tab.labelAr) },
+                                                    onClick = { activeTabId = tab.id; showOverflowMenu = false }
+                                                )
+                                            }
+                                        }
                                     }
-                                }
-                            }
+                                },
+                                label = { Text(if (isEn) "More" else "المزيد", fontSize = 11.sp) }
+                            )
                         }
                     }
                 }
@@ -733,8 +735,7 @@ private fun WeeklyCalendarScreen(
                         ) {
                             if (block != null) {
                                 Text(
-                                    "${block.title}
-${block.durationMinutes}m",
+                                    "${block.title}\n${block.durationMinutes}m",
                                     fontSize = 8.sp,
                                     lineHeight = 10.sp,
                                     color = Color.White,
@@ -1081,7 +1082,7 @@ private fun TaskEditorSheet(
                 )
                 if (tagInput.isNotBlank() && !tags.contains(tagInput.trim())) {
                     TextButton(onClick = { tags = tags + tagInput.trim(); tagInput = "" }) {
-                        Text("+ Create "${tagInput.trim()}"", fontSize = 12.sp, color = ElectricViolet)
+                        Text("+ Create \"${tagInput.trim()}\"", fontSize = 12.sp, color = ElectricViolet)
                     }
                 }
                 if (tags.isNotEmpty()) {
@@ -1122,7 +1123,7 @@ private fun TaskEditorSheet(
                     }
                     if (listSearch.isNotBlank() && state.lists.none { it.equals(listSearch.trim(), true) }) {
                         TextButton(onClick = { onAddList(listSearch.trim()); listName = listSearch.trim(); listSearch = ""; showMovePicker = false }) {
-                            Text("+ Create "${listSearch.trim()}"", color = ElectricViolet)
+                            Text("+ Create \"${listSearch.trim()}\"", color = ElectricViolet)
                         }
                     }
                 }

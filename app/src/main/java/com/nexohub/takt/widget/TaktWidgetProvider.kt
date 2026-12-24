@@ -57,8 +57,7 @@ class TaktWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.widget_week_strip, strip)
 
-            val preview = todayTasks.filter { !it.completed }.take(3).joinToString("
-") { t ->
+            val preview = todayTasks.filter { !it.completed }.take(3).joinToString("\n") { t ->
                 val tm = t.startMinutes?.let { "  " + TaktLogic.formatMinutes(it, use24) } ?: ""
                 "□  ${t.title}$tm"
             }.ifBlank { "All caught up!" }
