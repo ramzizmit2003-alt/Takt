@@ -1,39 +1,53 @@
 package com.nexohub.takt
 
-import com.nexohub.takt.data.*
+import com.nexohub.takt.data.TaktDates
+import com.nexohub.takt.data.TaskItem
+import com.nexohub.takt.data.TaskPriority
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaktLogicTest {
+
     @Test
-    fun resizeDuration_quarterHourStepsAndBounds() {
-        assertEquals(75, TaktLogic.resizeDurationQuarterHour(60, 1))
-        assertEquals(45, TaktLogic.resizeDurationQuarterHour(60, -1))
-        assertEquals(15, TaktLogic.resizeDurationQuarterHour(15, -2))
+    fun completionPercentCalculatesAccurately() {
+        assertEquals(0, TaktDates.todayCompletionPercent(emptyList()))
+        val tasks = listOf(
+            TaskItem(title = "A", completed = true, priority = TaskPriority.HIGH),
+            TaskItem(title = "B", completed = false, priority = TaskPriority.LOW),
+            TaskItem(title = "C", completed = true, priority = TaskPriority.NONE),
+            TaskItem(title = "D", completed = false, priority = TaskPriority.MEDIUM)
+        )
+        assertEquals(50, TaktDates.todayCompletionPercent(tasks))
     }
 
     @Test
-    fun applyQuadrantTarget_updatesPriorityAndDate() {
-        val t = TaskItem("1", "Test")
-        val moved = TaktLogic.applyQuadrantTarget(t, MatrixQuadrant.Q1_DO_FIRST, "2026-12-24", "2026-12-27")
-        assertEquals(TaskPriority.HIGH, moved.priority)
-        assertEquals("2026-12-24", moved.dueDateIso)
+    fun weekStartsOnSundayWithSevenDays() {
+        val days = TaktDates.weekDaysIso(0)
+        assertEquals(7, days.size)
+        assertEquals("Sun", TaktDates.shortDayName(days.first()))
+        assertEquals("Sat", TaktDates.shortDayName(days.last()))
     }
 
     @Test
-    fun toggleHabitDate_tracksStreakAndDates() {
-        val h = HabitItem("h1", "Read", streakDays = 0)
-        val done = TaktLogic.toggleHabitDate(h, "2026-12-24")
-        assertEquals(1, done.streakDays)
-        assertEquals(listOf("2026-12-24"), done.completedDates)
-        val undone = TaktLogic.toggleHabitDate(done, "2026-12-24")
-        assertEquals(0, undone.streakDays)
-        assertEquals(emptyList<String>(), undone.completedDates)
+    fun formatMinutesRespects12hAnd24h() {
+        assertEquals("14:30", TaktDates.formatMinutes(14 * 60 + 30, is24Hour = true))
+        assertEquals("2:30 PM", TaktDates.formatMinutes(14 * 60 + 30, is24Hour = false))
+        assertEquals("9 AM", TaktDates.formatMinutes(9 * 60, is24Hour = false))
     }
 
     @Test
-    fun formatMinutes_supports12hAnd24h() {
-        assertEquals("16:30", TaktLogic.formatMinutes(16 * 60 + 30, true))
-        assertEquals("4:30 PM", TaktLogic.formatMinutes(16 * 60 + 30, false))
+    fun computeStreakCountsConsecutiveDays() {
+        val today = TaktDates.todayIso()
+        val yesterday = TaktDates.offsetFromTodayIso(-1)
+        val twoDaysAgo = TaktDates.offsetFromTodayIso(-2)
+        assertEquals(3, TaktDates.computeStreak(listOf(today, yesterday, twoDaysAgo)))
+        assertEquals(0, TaktDates.computeStreak(emptyList()))
+    }
+
+    @Test
+    fun habitCatalogContainsRichEmojiSet() {
+        assertTrue(com.nexohub.takt.data.TaktHabitCatalog.emojis.size >= 40)
+        assertTrue(com.nexohub.takt.data.TaktHabitCatalog.presets.size >= 10)
     }
 }
