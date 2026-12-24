@@ -113,7 +113,7 @@ fun TaktApp(repository: TaktRepository) {
                     TopAppBar(
                         title = {
                             Image(
-                                painter = painterResource(id = R.mipmap.ic_launcher),
+                                painter = painterResource(id = R.drawable.takt_logo),
                                 contentDescription = "Takt",
                                 modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
                             )

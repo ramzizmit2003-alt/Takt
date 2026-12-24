@@ -142,7 +142,7 @@ class TaktRepository(private val context: Context) {
             })
         }
         prefs.edit().putString(key, o.toString()).apply()
-        com.nexohub.takt.widget.TaktWidgetProvider.refreshAll(context)
+        runCatching { com.nexohub.takt.widget.TaktWidgetProvider.refreshAll(context) }
     }
 
     private fun jsonToStrings(arr: JSONArray?): List<String> {
