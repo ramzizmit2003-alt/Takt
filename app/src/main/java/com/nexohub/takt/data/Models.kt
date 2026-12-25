@@ -27,7 +27,8 @@ enum class ReminderOption(val labelEn: String, val labelAr: String) {
     FIVE_MIN("5 min early", "قبل 5 د"),
     THIRTY_MIN("30 min early", "قبل 30 د"),
     ONE_HOUR("1 hour early", "قبل ساعة"),
-    ONE_DAY("1 day early", "قبل يوم")
+    ONE_DAY("1 day early", "قبل يوم"),
+    AT_END("At the end", "عند الانتهاء")
 }
 
 enum class Quadrant(val roman: String, val labelEn: String, val labelAr: String) {
@@ -111,6 +112,7 @@ data class TaskItem(
     val wontDo: Boolean = false,
     val pinned: Boolean = false,
     val dueDateIso: String = "",
+    val endDateIso: String = "",
     val isAllDay: Boolean = true,
     val startMinutes: Int? = null,
     val durationMinutes: Int = 60,
@@ -118,7 +120,12 @@ data class TaskItem(
     val constantReminder: Boolean = false,
     val repeatRule: RepeatRule = RepeatRule.NONE,
     val repeatInterval: Int = 1,
+    val repeatUnit: String = "WEEK",
+    val repeatType: String = "DUE",
     val repeatDays: List<Int> = emptyList(),
+    val repeatMonthMode: String = "EACH",
+    val repeatMonthDays: List<Int> = emptyList(),
+    val skipWeekends: Boolean = false,
     val repeatEndIso: String = "",
     val repeatEndCount: Int = 0,
     val tags: List<String> = emptyList(),

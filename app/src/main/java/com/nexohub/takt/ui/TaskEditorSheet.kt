@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -602,22 +604,34 @@ private fun DateDurationSheet(
     val isAr = settings.language == "ar"
     var tab by remember { mutableIntStateOf(0) } // 0=Date, 1=Duration
     var dateIso by remember { mutableStateOf(task.dueDateIso.ifBlank { TaktDates.todayIso() }) }
+    var endDateIso by remember { mutableStateOf(task.endDateIso.ifBlank { dateIso }) }
     var isAllDay by remember { mutableStateOf(task.isAllDay) }
-    var startMin by remember { mutableIntStateOf(task.startMinutes ?: 9 * 60) }
-    var durMin by remember { mutableIntStateOf(task.durationMinutes.coerceIn(15, 360)) }
+    var startMin by remember { mutableIntStateOf(task.startMinutes ?: 15 * 60) }
+    var durMin by remember { mutableIntStateOf(task.durationMinutes.coerceIn(15, 720)) }
     var reminder by remember { mutableStateOf(task.reminder) }
     var constantRem by remember { mutableStateOf(task.constantReminder) }
     var repeatRule by remember { mutableStateOf(task.repeatRule) }
     var repeatInterval by remember { mutableIntStateOf(task.repeatInterval.coerceAtLeast(1)) }
+    var repeatUnit by remember { mutableStateOf(task.repeatUnit.ifBlank { "WEEK" }) }
+    var repeatType by remember { mutableStateOf(task.repeatType.ifBlank { "DUE" }) }
     var repeatDays by remember { mutableStateOf(task.repeatDays.toSet()) }
+    var repeatMonthMode by remember { mutableStateOf(task.repeatMonthMode.ifBlank { "EACH" }) }
+    var repeatMonthDays by remember { mutableStateOf(task.repeatMonthDays.toSet()) }
+    var skipWeekends by remember { mutableStateOf(task.skipWeekends) }
     var repeatEndCount by remember { mutableIntStateOf(task.repeatEndCount) }
     var repeatEndIso by remember { mutableStateOf(task.repeatEndIso) }
 
     var monthOffset by remember { mutableIntStateOf(0) }
-    var showReminderMenu by remember { mutableStateOf(false) }
-    var showRepeatMenu by remember { mutableStateOf(false) }
+    var showRangeDialog by remember { mutableStateOf(false) }
+    var rangeDialogTab by remember { mutableIntStateOf(0) }
+    var rangeSingleMode by remember { mutableStateOf(false) }
+    var showTimelineDialog by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
+    var showRepeatDialog by remember { mutableStateOf(false) }
     var showCustomRepeatDialog by remember { mutableStateOf(false) }
     var showRepeatEndsDialog by remember { mutableStateOf(false) }
+
+    if (endDateIso < dateIso) endDateIso = dateIso
 
     // Month calendar grid helper (Gregorian ONLY, Calendar API 24+)
     val monthCal = remember(monthOffset) {
@@ -634,391 +648,574 @@ private fun DateDurationSheet(
     val firstDayOfWeekIdx = (monthCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
     val todayIso = TaktDates.todayIso()
 
-    val repeatSummary: String = remember(repeatRule, repeatInterval, repeatDays, isAr) {
+    val repeatSummary: String = remember(repeatRule, repeatInterval, repeatUnit, repeatDays, repeatMonthMode, isAr) {
         when (repeatRule) {
-            RepeatRule.CUSTOM -> {
-                when {
-                    repeatDays == setOf(1, 7) -> "Every Weekend"
-                    repeatDays == setOf(2, 3, 4, 5, 6) -> "Every Weekday"
-                    repeatDays.isNotEmpty() -> {
-                        val names = listOf(1 to "Sun", 2 to "Mon", 3 to "Tue", 4 to "Wed", 5 to "Thu", 6 to "Fri", 7 to "Sat")
-                        "Every " + names.filter { it.first in repeatDays }.joinToString(", ") { it.second }
+            RepeatRule.CUSTOM -> when (repeatUnit) {
+                "DAY" -> if (repeatInterval == 1) "Daily" else "Every $repeatInterval days"
+                "WEEK" -> {
+                    when {
+                        repeatDays == setOf(1, 7) -> "Every Weekend"
+                        repeatDays == setOf(2, 3, 4, 5, 6) -> "Every Weekday"
+                        repeatDays.isNotEmpty() -> {
+                            val names = listOf(1 to "Sun", 2 to "Mon", 3 to "Tue", 4 to "Wed", 5 to "Thu", 6 to "Fri", 7 to "Sat")
+                            val s = names.filter { it.first in repeatDays }.joinToString(", ") { it.second }
+                            if (repeatInterval == 1) "Weekly on $s" else "Every $repeatInterval weeks on $s"
+                        }
+                        else -> "Every $repeatInterval week(s)"
                     }
-                    else -> "Every $repeatInterval day(s)"
                 }
+                "MONTH" -> if (repeatMonthMode == "WORKDAY") "Monthly (Workday)" else "Monthly"
+                else -> "Yearly"
             }
+            RepeatRule.NONE -> if (isAr) "بدون" else "None"
             else -> if (isAr) repeatRule.labelAr else repeatRule.labelEn
         }
     }
 
-    AlertDialog(
+    val applyChanges: () -> Unit = {
+        onApply(
+            task.copy(
+                dueDateIso = dateIso,
+                endDateIso = if (isAllDay && endDateIso >= dateIso) endDateIso else "",
+                isAllDay = isAllDay,
+                startMinutes = if (isAllDay) null else startMin,
+                durationMinutes = durMin,
+                reminder = reminder,
+                constantReminder = constantRem,
+                repeatRule = repeatRule,
+                repeatInterval = repeatInterval,
+                repeatUnit = repeatUnit,
+                repeatType = repeatType,
+                repeatDays = repeatDays.toList().sorted(),
+                repeatMonthMode = repeatMonthMode,
+                repeatMonthDays = repeatMonthDays.toList().sorted(),
+                skipWeekends = skipWeekends,
+                repeatEndCount = repeatEndCount,
+                repeatEndIso = repeatEndIso
+            )
+        )
+    }
+
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(if (isAr) "التاريخ" else "Date") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (isAr) "المدة" else "Duration") })
-            }
-        },
-        text = {
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (tab == 0) {
-                    // 4 quick icon shortcut pills
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        val nextMonCal = TaktDates.todayCalendar().apply {
-                            val diff = ((Calendar.MONDAY - get(Calendar.DAY_OF_WEEK) + 7) % 7).let { if (it == 0) 7 else it }
-                            add(Calendar.DAY_OF_MONTH, diff)
-                        }
-                        val nextMonIso = TaktDates.toIso(nextMonCal)
-                        val shortcuts = listOf(
-                            Triple(TaktDates.todayIso(), "Today", Icons.Default.Today),
-                            Triple(TaktDates.offsetFromTodayIso(1), "Tomorrow", Icons.Default.WbSunny),
-                            Triple(nextMonIso, "Next Mon", Icons.Default.Event),
-                            Triple(TaktDates.todayIso(), "Evening", Icons.Default.NightsStay)
-                        )
-                        shortcuts.forEach { (iso, lbl, ico) ->
-                            val isEvening = lbl == "Evening"
-                            val selected = dateIso == iso && (!isEvening || (!isAllDay && startMin == 18 * 60))
+                // Header: X | Date | Duration | Check
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(if (isAr) "التاريخ" else "Date", if (isAr) "المدة" else "Duration").forEachIndexed { idx, label ->
+                            val selected = tab == idx
                             Column(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) TaktPurple.copy(alpha = 0.22f) else Color.Transparent)
-                                    .clickable {
-                                        dateIso = iso
-                                        if (isEvening) {
-                                            isAllDay = false
-                                            startMin = 18 * 60
-                                        }
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    .clickable { tab = idx }
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(ico, null, tint = if (selected) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                                Text(
+                                    label,
+                                    color = if (selected) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 15.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    Modifier
+                                        .width(50.dp)
+                                        .height(2.5.dp)
+                                        .background(if (selected) TaktPurple else Color.Transparent, RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = applyChanges, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Check, contentDescription = "Apply", tint = TaktPurpleGlow)
+                    }
+                }
+
+                if (tab == 0) {
+                    // --- DATE TAB ---
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        val nextMonOffset = remember {
+                            val c = TaktDates.todayCalendar()
+                            val dow = c.get(Calendar.DAY_OF_WEEK)
+                            ((Calendar.MONDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
+                        }
+                        val shortcuts = listOf(
+                            Triple(if (isAr) "اليوم" else "Today", Icons.Default.Today) {
+                                dateIso = TaktDates.todayIso(); endDateIso = dateIso; monthOffset = 0
+                            },
+                            Triple(if (isAr) "غداً" else "Tomorrow", Icons.Default.WbSunny) {
+                                dateIso = TaktDates.offsetFromTodayIso(1); endDateIso = dateIso; monthOffset = 0
+                            },
+                            Triple(if (isAr) "الإثنين" else "Next Mon", Icons.Default.Event) {
+                                dateIso = TaktDates.offsetFromTodayIso(nextMonOffset); endDateIso = dateIso; monthOffset = 0
+                            },
+                            Triple(if (isAr) "مساءً" else "Evening", Icons.Default.NightsStay) {
+                                dateIso = TaktDates.todayIso(); endDateIso = dateIso; isAllDay = false; startMin = 18 * 60; durMin = 60
+                            }
+                        )
+                        shortcuts.forEach { (label, icon, action) ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { action() }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Icon(icon, contentDescription = label, tint = TaktPurpleGlow, modifier = Modifier.size(22.dp))
                                 Spacer(Modifier.height(2.dp))
-                                Text(lbl, fontSize = 10.sp, color = if (selected) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
+                                Text(label, fontSize = 11.sp)
                             }
                         }
                     }
 
-                    // Month header with < > arrows
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(monthTitle, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        IconButton(modifier = Modifier.size(30.dp), onClick = { monthOffset-- }) {
-                            Icon(Icons.Default.ChevronLeft, null)
+                    // Month Header + Nav
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(onClick = { monthOffset-- }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev")
                         }
-                        IconButton(modifier = Modifier.size(30.dp), onClick = { monthOffset++ }) {
-                            Icon(Icons.Default.ChevronRight, null)
+                        Text(monthTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        IconButton(onClick = { monthOffset++ }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next")
                         }
                     }
 
                     // Weekday headers
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        if (settings.showWeekNumbers) {
+                            Text("W", modifier = Modifier.width(24.dp), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
                         listOf("S", "M", "T", "W", "T", "F", "S").forEach { d ->
-                            Text(d, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text(d, modifier = Modifier.weight(1f), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         }
                     }
 
-                    // Full month grid with optional week numbers
+                    // Calendar grid
                     val totalCells = firstDayOfWeekIdx + daysInMonth
-                    val numRows = (totalCells + 6) / 7
-                    for (r in 0 until numRows) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            for (c in 0 until 7) {
-                                val cellIdx = r * 7 + c
-                                val dayNum = cellIdx - firstDayOfWeekIdx + 1
-                                if (dayNum in 1..daysInMonth) {
-                                    val cellCal = (monthCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, dayNum) }
-                                    val cellIso = TaktDates.toIso(cellCal)
-                                    val sel = cellIso == dateIso
-                                    val isToday = cellIso == todayIso
-                                    val wkNum = cellCal.get(Calendar.WEEK_OF_YEAR)
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(if (sel) TaktPurple else Color.Transparent)
-                                            .clickable { dateIso = cellIso }
-                                            .padding(vertical = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            "$dayNum",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (sel || isToday) FontWeight.Bold else FontWeight.Normal,
-                                            color = when {
-                                                sel -> Color.White
-                                                isToday -> TaktPurpleGlow
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                        if (settings.showWeekNumbers && c == 0) {
-                                            Text("W$wkNum", fontSize = 7.sp, color = if (sel) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    val rows = (totalCells + 6) / 7
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (r in 0 until rows) {
+                            val rowStartCal = (monthCal.clone() as Calendar).apply {
+                                add(Calendar.DAY_OF_MONTH, (r * 7) - firstDayOfWeekIdx)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                if (settings.showWeekNumbers) {
+                                    Text(
+                                        "W${rowStartCal.get(Calendar.WEEK_OF_YEAR)}",
+                                        modifier = Modifier.width(24.dp),
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                for (c in 0 until 7) {
+                                    val cellIdx = r * 7 + c
+                                    val dayNum = cellIdx - firstDayOfWeekIdx + 1
+                                    if (dayNum in 1..daysInMonth) {
+                                        val cellCal = (monthCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, dayNum) }
+                                        val iso = TaktDates.toIso(cellCal)
+                                        val isSelected = iso == dateIso
+                                        val isToday = iso == todayIso
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isSelected -> TaktPurple
+                                                        isToday -> TaktPurple.copy(alpha = 0.22f)
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
+                                                .clickable {
+                                                    dateIso = iso
+                                                    if (endDateIso < iso) endDateIso = iso
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                dayNum.toString(),
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
                                         }
+                                    } else {
+                                        Spacer(Modifier.weight(1f).height(34.dp))
                                     }
-                                } else {
-                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
 
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                    // Time row with quick clear ×
+                    // Time row
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            isAllDay = !isAllDay
-                            if (!isAllDay && startMin == 0) startMin = 9 * 60
-                        }.padding(vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTimelineDialog = true }
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Schedule, null, tint = if (!isAllDay) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(if (isAr) "الوقت" else "Time", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                        Text(if (isAllDay) "None" else TaktDates.formatMinutes(startMin, is24h), fontSize = 13.sp, color = if (isAllDay) MaterialTheme.colorScheme.onSurfaceVariant else TaktPurpleGlow)
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (isAr) "الوقت" else "Time", modifier = Modifier.weight(1f), fontSize = 14.sp)
                         if (!isAllDay) {
-                            IconButton(modifier = Modifier.size(26.dp), onClick = { isAllDay = true }) {
-                                Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp))
+                            Text(formatCompactTime(startMin, is24h), color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            IconButton(onClick = { isAllDay = true }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                             }
-                        }
-                    }
-
-                    // Reminder row with dropdown & clear ×
-                    Box {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showReminderMenu = true }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.NotificationsNone, null, tint = if (reminder != ReminderOption.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(if (isAr) "التذكير" else "Reminder", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                            Text(if (isAr) reminder.labelAr else reminder.labelEn, fontSize = 13.sp, color = if (reminder != ReminderOption.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (reminder != ReminderOption.NONE) {
-                                IconButton(modifier = Modifier.size(26.dp), onClick = { reminder = ReminderOption.NONE }) {
-                                    Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                        DropdownMenu(expanded = showReminderMenu, onDismissRequest = { showReminderMenu = false }) {
-                            ReminderOption.values().forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(if (isAr) opt.labelAr else opt.labelEn) },
-                                    onClick = { reminder = opt; showReminderMenu = false }
-                                )
-                            }
-                        }
-                    }
-
-                    // Repeat row with dropdown & clear ×
-                    Box {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showRepeatMenu = true }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Repeat, null, tint = if (repeatRule != RepeatRule.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(if (isAr) "التكرار" else "Repeat", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                            Text(repeatSummary, fontSize = 12.sp, color = if (repeatRule != RepeatRule.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (repeatRule != RepeatRule.NONE) {
-                                IconButton(modifier = Modifier.size(26.dp), onClick = { repeatRule = RepeatRule.NONE; repeatDays = emptySet() }) {
-                                    Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                        DropdownMenu(expanded = showRepeatMenu, onDismissRequest = { showRepeatMenu = false }) {
-                            RepeatRule.values().forEach { rr ->
-                                DropdownMenuItem(
-                                    text = { Text(if (isAr) rr.labelAr else rr.labelEn) },
-                                    onClick = {
-                                        repeatRule = rr
-                                        showRepeatMenu = false
-                                        if (rr == RepeatRule.CUSTOM) showCustomRepeatDialog = true
-                                    }
-                                )
-                            }
+                        } else {
+                            Text(if (isAr) "بدون" else "None", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {
-                    // Upgraded Duration Tab
-                    val endMin = (startMin + durMin) % 1440
-                    val durLabel = if (durMin >= 60) {
-                        val h = durMin / 60; val m = durMin % 60
-                        if (m == 0) "${h} hr" else "${h} hr ${m}m"
-                    } else "${durMin}m"
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(if (isAr) "التاريخ" else "Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(TaktDates.friendlyDateLabel(dateIso, isAr, settings.countdownMode), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(if (isAr) "الوقت والمدة" else "Time", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                if (isAllDay) "All day" else "${TaktDates.formatMinutes(startMin, is24h)} - ${TaktDates.formatMinutes(endMin, is24h)}",
-                                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow
-                            )
-                            if (!isAllDay) Text("Duration: $durLabel", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isAr) "طوال اليوم" else "All day", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Switch(checked = isAllDay, onCheckedChange = { isAllDay = it })
-                    }
-
-                    if (!isAllDay) {
-                        // Visual interactive timeline bar preview + sliders
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = TaktPurple.copy(alpha = 0.25f),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // --- DURATION TAB (TickTick-parity) ---
+                    // Two clickable side-by-side summary cards
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!isAllDay) {
+                            // Date card
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
+                                    .clickable {
+                                        rangeSingleMode = true
+                                        rangeDialogTab = 0
+                                        showRangeDialog = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(if (isAr) "التاريخ" else "Date", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(4.dp))
+                                Text(formatShortDayMonth(dateIso), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TaktPurpleGlow)
+                                Text(TaktDates.friendlyDateLabel(dateIso, isAr), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // Time card (opens Interactive Vertical Timeline Dialog!)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
+                                    .clickable { showTimelineDialog = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(if (isAr) "الوقت" else "Time", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "${TaktDates.formatMinutes(startMin, is24h)} → ${TaktDates.formatMinutes(endMin, is24h)} ($durLabel)",
-                                    fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White
+                                    "${formatCompactTime(startMin, is24h)} - ${formatCompactTime(startMin + durMin, is24h)}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = TaktPurpleGlow,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text("Start Time", fontSize = 10.sp, color = Color(0xFFC4B5FD))
-                                Slider(
-                                    value = startMin.toFloat(),
-                                    onValueChange = { startMin = ((it.toInt() / 15) * 15).coerceIn(0, 1425) },
-                                    valueRange = 0f..1425f,
-                                    colors = SliderDefaults.colors(thumbColor = TaktPurpleGlow, activeTrackColor = TaktPurple)
-                                )
-                                Text("Duration", fontSize = 10.sp, color = Color(0xFFC4B5FD))
-                                Slider(
-                                    value = durMin.toFloat(),
-                                    onValueChange = { durMin = ((it.toInt() / 15) * 15).coerceIn(15, 360) },
-                                    valueRange = 15f..360f,
-                                    colors = SliderDefaults.colors(thumbColor = TaktPurpleGlow, activeTrackColor = TaktPurple)
+                                Text(
+                                    "Duration: ${formatDurationLabel(durMin)}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(15, 30, 45, 60, 90, 120, 180).forEach { m ->
-                                FilterChip(
-                                    selected = durMin == m,
-                                    onClick = { durMin = m },
-                                    label = { Text(if (m >= 60) "${m / 60}h${if (m % 60 > 0) "${m % 60}" else ""}" else "${m}m", fontSize = 11.sp) }
+                        } else {
+                            // All-day ON -> Start / End multi-day cards
+                            val spanDays = formatRangeDays(dateIso, endDateIso)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
+                                    .clickable {
+                                        rangeSingleMode = false
+                                        rangeDialogTab = 0
+                                        showRangeDialog = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(if (isAr) "البداية" else "Start", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(4.dp))
+                                Text(formatShortDayMonth(dateIso), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TaktPurpleGlow)
+                                Text(TaktDates.friendlyDateLabel(dateIso, isAr), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f))
+                                    .clickable {
+                                        rangeSingleMode = false
+                                        rangeDialogTab = 1
+                                        showRangeDialog = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(if (isAr) "النهاية" else "End", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(4.dp))
+                                Text(formatShortDayMonth(endDateIso), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TaktPurpleGlow)
+                                Text(
+                                    "Duration: $spanDays day${if (spanDays > 1) "s" else ""}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isAr) "تذكير مستمر (كل 5 د)" else "Constant Reminder", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                        Switch(checked = constantRem, onCheckedChange = { constantRem = it })
+                    // All day toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (isAr) "طوال اليوم" else "All day", modifier = Modifier.weight(1f), fontSize = 15.sp)
+                        Switch(checked = isAllDay, onCheckedChange = { checked ->
+                            isAllDay = checked
+                            if (checked && endDateIso < dateIso) endDateIso = dateIso
+                        })
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+
+                // Shared Reminder Row (both Date & Duration tabs)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showReminderDialog = true }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.NotificationsNone, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (reminder != ReminderOption.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (isAr) "التذكير" else "Reminder", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                    if (reminder != ReminderOption.NONE) {
+                        Text(
+                            (if (isAr) reminder.labelAr else reminder.labelEn) + (if (constantRem) " •" else ""),
+                            color = TaktPurpleGlow,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        IconButton(onClick = { reminder = ReminderOption.NONE; constantRem = false }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                        }
+                    } else {
+                        Text(if (isAr) "بدون" else "None", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Shared Repeat Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showRepeatDialog = true }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(20.dp), tint = if (repeatRule != RepeatRule.NONE) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (isAr) "التكرار" else "Repeat", modifier = Modifier.weight(1f), fontSize = 14.sp)
                     if (repeatRule != RepeatRule.NONE) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showRepeatEndsDialog = true }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(if (isAr) "نهاية التكرار" else "Repeat Ends", modifier = Modifier.weight(1f), fontSize = 13.sp)
-                            val endsText = when {
-                                repeatEndCount > 0 -> "After $repeatEndCount times"
-                                repeatEndIso.isNotBlank() -> repeatEndIso
-                                else -> "Endlessly"
-                            }
-                            Text(endsText, fontSize = 12.sp, color = TaktPurpleGlow)
+                        Text(repeatSummary, color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { repeatRule = RepeatRule.NONE; repeatEndCount = 0; repeatEndIso = "" }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
                         }
+                    } else {
+                        Text(if (isAr) "بدون" else "None", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Repeat Ends Row (only when Repeat != NONE)
+                if (repeatRule != RepeatRule.NONE) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showRepeatEndsDialog = true }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.EventBusy, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Text(if (isAr) "ينتهي التكرار" else "Repeat Ends", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                        val endText = when {
+                            repeatEndCount > 0 -> "$repeatEndCount times"
+                            repeatEndIso.isNotBlank() -> formatShortDayMonth(repeatEndIso)
+                            else -> if (isAr) "بلا نهاية" else "Endlessly"
+                        }
+                        Text(endText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Bottom CLEAR action
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TextButton(onClick = {
+                        onApply(
+                            task.copy(
+                                dueDateIso = "",
+                                endDateIso = "",
+                                isAllDay = true,
+                                startMinutes = null,
+                                reminder = ReminderOption.NONE,
+                                constantReminder = false,
+                                repeatRule = RepeatRule.NONE,
+                                repeatEndCount = 0,
+                                repeatEndIso = ""
+                            )
+                        )
+                    }) {
+                        Text(
+                            if (isAr) "مسح" else "CLEAR",
+                            color = Color(0xFFEF4444),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onApply(
-                        task.copy(
-                            dueDateIso = dateIso,
-                            isAllDay = isAllDay,
-                            startMinutes = if (isAllDay) null else startMin,
-                            durationMinutes = durMin,
-                            reminder = reminder,
-                            constantReminder = constantRem,
-                            repeatRule = repeatRule,
-                            repeatInterval = repeatInterval,
-                            repeatDays = repeatDays.sorted(),
-                            repeatEndIso = repeatEndIso,
-                            repeatEndCount = repeatEndCount
-                        )
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = TaktPurple)
-            ) { Text(if (isAr) "تطبيق" else "Apply") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") }
         }
-    )
+    }
+
+    // --- Child Dialogs ---
+    if (showRangeDialog) {
+        RangeCalendarDialog(
+            initialStartIso = dateIso,
+            initialEndIso = endDateIso,
+            initialTab = rangeDialogTab,
+            singleDateMode = rangeSingleMode,
+            onConfirm = { s, e ->
+                dateIso = s
+                endDateIso = e
+                showRangeDialog = false
+            },
+            onDismiss = { showRangeDialog = false }
+        )
+    }
+
+    if (showTimelineDialog) {
+        InteractiveTimelineDialog(
+            dateIso = dateIso,
+            initialStartMin = startMin,
+            initialDurationMin = durMin,
+            is24h = is24h,
+            onConfirm = { s, d ->
+                startMin = s
+                durMin = d
+                isAllDay = false
+                showTimelineDialog = false
+            },
+            onDismiss = { showTimelineDialog = false }
+        )
+    }
+
+    if (showReminderDialog) {
+        ReminderPickerDialog(
+            selected = reminder,
+            constantReminder = constantRem,
+            isAr = isAr,
+            onConfirm = { opt, constVal ->
+                reminder = opt
+                constantRem = constVal
+                showReminderDialog = false
+            },
+            onDismiss = { showReminderDialog = false }
+        )
+    }
+
+    if (showRepeatDialog) {
+        RepeatPickerDialog(
+            selected = repeatRule,
+            anchorDateIso = dateIso,
+            isAr = isAr,
+            onSelect = { r ->
+                repeatRule = r
+                showRepeatDialog = false
+            },
+            onCustom = {
+                showRepeatDialog = false
+                showCustomRepeatDialog = true
+            },
+            onDismiss = { showRepeatDialog = false }
+        )
+    }
 
     if (showCustomRepeatDialog) {
-        AlertDialog(
-            onDismissRequest = { showCustomRepeatDialog = false },
-            title = { Text("Custom Repeat", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Every")
-                        IconButton(onClick = { if (repeatInterval > 1) repeatInterval-- }) { Icon(Icons.Default.Remove, null) }
-                        Text("$repeatInterval", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        IconButton(onClick = { repeatInterval++ }) { Icon(Icons.Default.Add, null) }
-                        Text("week / day(s)")
-                    }
-                    Text(repeatSummary, color = TaktPurpleGlow, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(1 to "Sun", 2 to "Mon", 3 to "Tue", 4 to "Wed", 5 to "Thu", 6 to "Fri", 7 to "Sat").forEach { (id, lbl) ->
-                            val picked = id in repeatDays
-                            FilterChip(
-                                selected = picked,
-                                onClick = { repeatDays = if (picked) repeatDays - id else repeatDays + id },
-                                label = { Text(lbl, fontSize = 11.sp) }
-                            )
-                        }
-                    }
-                }
+        CustomRepeatDialog(
+            initialInterval = repeatInterval,
+            initialUnit = repeatUnit,
+            initialType = repeatType,
+            initialDays = repeatDays,
+            initialMonthMode = repeatMonthMode,
+            initialMonthDays = repeatMonthDays,
+            initialSkipWeekends = skipWeekends,
+            anchorDateIso = dateIso,
+            onApply = { iv, u, ty, d, mm, md, sw ->
+                repeatRule = RepeatRule.CUSTOM
+                repeatInterval = iv
+                repeatUnit = u
+                repeatType = ty
+                repeatDays = d
+                repeatMonthMode = mm
+                repeatMonthDays = md
+                skipWeekends = sw
+                showCustomRepeatDialog = false
             },
-            confirmButton = {
-                Button(onClick = { showCustomRepeatDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = TaktPurple)) { Text("Done") }
-            }
+            onDismiss = { showCustomRepeatDialog = false }
         )
     }
 
     if (showRepeatEndsDialog) {
-        AlertDialog(
-            onDismissRequest = { showRepeatEndsDialog = false },
-            title = { Text("Repeat Ends") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = repeatEndCount == 0 && repeatEndIso.isBlank(),
-                        onClick = { repeatEndCount = 0; repeatEndIso = "" },
-                        label = { Text("Endlessly") }
-                    )
-                    FilterChip(
-                        selected = repeatEndCount == 10,
-                        onClick = { repeatEndCount = 10; repeatEndIso = "" },
-                        label = { Text("After 10 occurrences") }
-                    )
-                    FilterChip(
-                        selected = repeatEndCount == 30,
-                        onClick = { repeatEndCount = 30; repeatEndIso = "" },
-                        label = { Text("After 30 occurrences") }
-                    )
-                    FilterChip(
-                        selected = repeatEndIso.isNotBlank(),
-                        onClick = { repeatEndIso = TaktDates.offsetFromTodayIso(90); repeatEndCount = 0 },
-                        label = { Text("End in 90 days (${TaktDates.offsetFromTodayIso(90)})") }
-                    )
-                }
+        RepeatEndsDialog(
+            initialEndIso = repeatEndIso,
+            initialEndCount = repeatEndCount,
+            onConfirm = { eIso, eCnt ->
+                repeatEndIso = eIso
+                repeatEndCount = eCnt
+                showRepeatEndsDialog = false
             },
-            confirmButton = {
-                Button(onClick = { showRepeatEndsDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = TaktPurple)) { Text("OK") }
-            }
+            onDismiss = { showRepeatEndsDialog = false }
         )
     }
 }

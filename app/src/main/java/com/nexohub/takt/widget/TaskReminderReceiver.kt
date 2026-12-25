@@ -128,6 +128,7 @@ object TaskReminderScheduler {
             ReminderOption.THIRTY_MIN -> 30
             ReminderOption.ONE_HOUR -> 60
             ReminderOption.ONE_DAY -> 24 * 60
+            ReminderOption.AT_END -> -task.durationMinutes
             ReminderOption.NONE -> return
         }
         val triggerMs = cal.timeInMillis - offsetMin * 60 * 1000L

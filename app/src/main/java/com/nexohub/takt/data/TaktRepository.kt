@@ -78,6 +78,7 @@ class TaktRepository(private val context: Context) {
             o.put("wontDo", t.wontDo)
             o.put("pinned", t.pinned)
             o.put("dueDateIso", t.dueDateIso)
+            o.put("endDateIso", t.endDateIso)
             o.put("isAllDay", t.isAllDay)
             if (t.startMinutes != null) o.put("startMinutes", t.startMinutes)
             o.put("durationMinutes", t.durationMinutes)
@@ -85,6 +86,11 @@ class TaktRepository(private val context: Context) {
             o.put("constantReminder", t.constantReminder)
             o.put("repeatRule", t.repeatRule.name)
             o.put("repeatInterval", t.repeatInterval)
+            o.put("repeatUnit", t.repeatUnit)
+            o.put("repeatType", t.repeatType)
+            o.put("repeatMonthMode", t.repeatMonthMode)
+            o.put("repeatMonthDays", JSONArray(t.repeatMonthDays))
+            o.put("skipWeekends", t.skipWeekends)
             o.put("repeatDays", JSONArray(t.repeatDays))
             o.put("repeatEndIso", t.repeatEndIso)
             o.put("repeatEndCount", t.repeatEndCount)
@@ -266,6 +272,7 @@ class TaktRepository(private val context: Context) {
                     wontDo = o.optBoolean("wontDo", false),
                     pinned = o.optBoolean("pinned", false),
                     dueDateIso = o.optString("dueDateIso", ""),
+                    endDateIso = o.optString("endDateIso", ""),
                     isAllDay = o.optBoolean("isAllDay", startMin == null),
                     startMinutes = startMin,
                     durationMinutes = o.optInt("durationMinutes", 60).coerceAtLeast(15),
@@ -273,6 +280,11 @@ class TaktRepository(private val context: Context) {
                     constantReminder = o.optBoolean("constantReminder", false),
                     repeatRule = safeEnum(o.optString("repeatRule"), RepeatRule.NONE),
                     repeatInterval = o.optInt("repeatInterval", 1).coerceAtLeast(1),
+                    repeatUnit = o.optString("repeatUnit", "WEEK"),
+                    repeatType = o.optString("repeatType", "DUE"),
+                    repeatMonthMode = o.optString("repeatMonthMode", "EACH"),
+                    repeatMonthDays = readIntList(o.optJSONArray("repeatMonthDays")),
+                    skipWeekends = o.optBoolean("skipWeekends", false),
                     repeatDays = readIntList(o.optJSONArray("repeatDays")),
                     repeatEndIso = o.optString("repeatEndIso", ""),
                     repeatEndCount = o.optInt("repeatEndCount", 0),
