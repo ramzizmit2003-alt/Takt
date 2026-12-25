@@ -644,7 +644,7 @@ fun TaktApp(
 
                                 // Rich Floating Quick-Add Bar with # Tag autocomplete + List & Tag pickers
                                 if (showQuickAddBar) {
-                                    val hashMatch = remember(quickTitle) { Regex("#([\p{L}\p{N}_-]*)$").find(quickTitle) }
+                                    val hashMatch = remember(quickTitle) { Regex("#([\\p{L}\\p{N}_-]*)$").find(quickTitle) }
                                     val tagSuggestions = remember(hashMatch, state.tags) {
                                         if (hashMatch == null) emptyList()
                                         else {
