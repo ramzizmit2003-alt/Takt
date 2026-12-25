@@ -594,7 +594,7 @@ fun TaskEditorSheet(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun DateDurationSheet(
+internal fun DateDurationSheet(
     task: TaskItem,
     settings: TaktSettings,
     is24h: Boolean,

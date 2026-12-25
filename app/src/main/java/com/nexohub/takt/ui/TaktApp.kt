@@ -27,7 +27,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.widget.Toast
+import java.util.Calendar
 import com.nexohub.takt.R
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
@@ -72,6 +77,17 @@ fun TaktApp(
     var quickListName by remember { mutableStateOf("Inbox") }
     var showQuickListMenu by remember { mutableStateOf(false) }
     var showQuickTagMenu by remember { mutableStateOf(false) }
+    var showQuickPriorityMenu by remember { mutableStateOf(false) }
+    var showQuickMoreMenu by remember { mutableStateOf(false) }
+    var showQuickDateSheet by remember { mutableStateOf(false) }
+    var quickDraftExtra by remember { mutableStateOf(TaskItem(title = "")) }
+    var showMultiDateDialog by remember { mutableStateOf(false) }
+    var showMultiSectionDialog by remember { mutableStateOf(false) }
+    var showMultiMoreMenu by remember { mutableStateOf(false) }
+    var showMultiPriorityDialog by remember { mutableStateOf(false) }
+    var showMultiTagsDialog by remember { mutableStateOf(false) }
+    var undoDeletedTasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
+    val quickFocusRequester = remember { FocusRequester() }
     var sortByPriority by remember { mutableStateOf(false) }
 
     // Quick-Add floating bar above keyboard
@@ -443,7 +459,18 @@ fun TaktApp(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        listOf("All", "Overdue", "Today", "Habit").forEach { chip ->
+                                        val hasOverdue = remember(state.tasks, todayIso) {
+                                            state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+                                        }
+                                        val chipList = remember(hasOverdue, state.habits) {
+                                            buildList {
+                                                add("All")
+                                                if (hasOverdue) add("Overdue")
+                                                add("Today")
+                                                if (state.habits.isNotEmpty() || todayChip == "Habit") add("Habit")
+                                            }
+                                        }
+                                        chipList.forEach { chip ->
                                             FilterChip(
                                                 selected = todayChip == chip,
                                                 onClick = { todayChip = chip },
@@ -642,125 +669,362 @@ fun TaktApp(
                                     }
                                 }
 
-                                // Rich Floating Quick-Add Bar with # Tag autocomplete + List & Tag pickers
+                                // Rich Floating Quick-Add Bar (TickTick-parity: auto-focus, Date|Duration, Priority menu, #/~ vertical autocomplete, ... menu)
                                 if (showQuickAddBar) {
+                                    LaunchedEffect(Unit) {
+                                        kotlinx.coroutines.delay(80)
+                                        try { quickFocusRequester.requestFocus() } catch (_: Exception) {}
+                                    }
                                     val hashMatch = remember(quickTitle) { Regex("#([\\p{L}\\p{N}_-]*)$").find(quickTitle) }
+                                    val tildeMatch = remember(quickTitle) { Regex("~([\\p{L}\\p{N}_-]*)$").find(quickTitle) }
                                     val tagSuggestions = remember(hashMatch, state.tags) {
                                         if (hashMatch == null) emptyList()
                                         else {
                                             val q = hashMatch.groupValues[1].lowercase()
-                                            state.tags.filter { it.lowercase().contains(q) }.take(5)
+                                            state.tags.filter { it.lowercase().contains(q) }.take(6)
                                         }
                                     }
-                                    Surface(tonalElevation = 6.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
-                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (tagSuggestions.isNotEmpty()) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
+                                    val allListsWithIcons = remember(state.lists, state.listMetas) {
+                                        (listOf("Inbox") + state.lists).distinct().map { ln ->
+                                            val icon = state.listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
+                                            ln to icon
+                                        }
+                                    }
+                                    val listSuggestions = remember(tildeMatch, allListsWithIcons) {
+                                        if (tildeMatch == null) emptyList()
+                                        else {
+                                            val q = tildeMatch.groupValues[1].lowercase()
+                                            allListsWithIcons.filter { it.first.lowercase().contains(q) }.take(6)
+                                        }
+                                    }
+
+                                    Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+                                        // Vertical # Tag Autocomplete popup above bar
+                                        if (tagSuggestions.isNotEmpty()) {
+                                            Surface(
+                                                tonalElevation = 8.dp,
+                                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 260.dp)
+                                            ) {
+                                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
                                                     tagSuggestions.forEach { sg ->
-                                                        AssistChip(
-                                                            onClick = {
-                                                                val range = hashMatch!!.range
-                                                                quickTitle = quickTitle.replaceRange(range, "#$sg ")
-                                                                quickTag = sg
-                                                            },
-                                                            label = { Text("#$sg", fontSize = 11.sp) }
-                                                        )
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable {
+                                                                    val range = hashMatch!!.range
+                                                                    quickTitle = quickTitle.replaceRange(range, "#$sg ")
+                                                                    quickTag = sg
+                                                                }
+                                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Icon(Icons.Default.Tag, null, tint = TaktPurpleGlow, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text("#$sg", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                        }
                                                     }
                                                 }
                                             }
-                                            OutlinedTextField(
-                                                value = quickTitle,
-                                                onValueChange = { quickTitle = it },
-                                                placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟ (مثال: gym tomorrow 6pm #work)" else "What would you like to do?") },
-                                                singleLine = true,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                FilterChip(
-                                                    selected = quickDateIso == todayIso,
-                                                    onClick = { quickDateIso = if (quickDateIso == todayIso) tomorrowIso else todayIso },
-                                                    label = {
-                                                        Text(
-                                                            TaktDates.friendlyDateLabel(quickDateIso, isAr, state.settings.countdownMode),
-                                                            fontSize = 11.sp
-                                                        )
+                                        }
+                                        // Vertical ~ List Autocomplete popup above bar
+                                        if (listSuggestions.isNotEmpty()) {
+                                            Surface(
+                                                tonalElevation = 8.dp,
+                                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 260.dp)
+                                            ) {
+                                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                                    listSuggestions.forEach { (ln, ic) ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable {
+                                                                    val range = tildeMatch!!.range
+                                                                    quickTitle = quickTitle.replaceRange(range, "").trimEnd()
+                                                                    quickListName = ln
+                                                                }
+                                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(ic, fontSize = 15.sp)
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(ln, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                        }
                                                     }
+                                                }
+                                            }
+                                        }
+
+                                        Surface(tonalElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
+                                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                OutlinedTextField(
+                                                    value = quickTitle,
+                                                    onValueChange = { quickTitle = it },
+                                                    placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth().focusRequester(quickFocusRequester)
                                                 )
-                                                IconButton(modifier = Modifier.size(34.dp), onClick = {
-                                                    val vals = TaskPriority.values()
-                                                    quickPriority = vals[(quickPriority.ordinal + 1) % vals.size]
-                                                }) { Icon(Icons.Default.Flag, null, tint = priorityColor(quickPriority), modifier = Modifier.size(18.dp)) }
-                                                Box {
-                                                    IconButton(modifier = Modifier.size(34.dp), onClick = { showQuickTagMenu = true }) {
-                                                        Icon(Icons.Default.Tag, null, tint = if (quickTag.isNotBlank()) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                                    }
-                                                    DropdownMenu(expanded = showQuickTagMenu, onDismissRequest = { showQuickTagMenu = false }) {
-                                                        DropdownMenuItem(text = { Text("No Tag") }, onClick = { quickTag = ""; showQuickTagMenu = false })
-                                                        state.tags.forEach { tg ->
-                                                            DropdownMenuItem(text = { Text("#$tg") }, onClick = { quickTag = tg; showQuickTagMenu = false })
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    // Date chip opens full Date | Duration sheet!
+                                                    FilterChip(
+                                                        selected = true,
+                                                        onClick = { showQuickDateSheet = true },
+                                                        label = {
+                                                            Text(
+                                                                TaktDates.friendlyDateLabel(quickDateIso, isAr, state.settings.countdownMode),
+                                                                fontSize = 11.sp
+                                                            )
+                                                        }
+                                                    )
+                                                    // Priority Flag DropdownMenu
+                                                    Box {
+                                                        IconButton(modifier = Modifier.size(34.dp), onClick = { showQuickPriorityMenu = true }) {
+                                                            Icon(Icons.Default.Flag, null, tint = priorityColor(quickPriority), modifier = Modifier.size(19.dp))
+                                                        }
+                                                        DropdownMenu(expanded = showQuickPriorityMenu, onDismissRequest = { showQuickPriorityMenu = false }) {
+                                                            listOf(
+                                                                TaskPriority.HIGH to "High Priority",
+                                                                TaskPriority.MEDIUM to "Medium Priority",
+                                                                TaskPriority.LOW to "Low Priority",
+                                                                TaskPriority.NONE to "No Priority"
+                                                            ).forEach { (pr, lbl) ->
+                                                                DropdownMenuItem(
+                                                                    leadingIcon = { Icon(Icons.Default.Flag, null, tint = priorityColor(pr), modifier = Modifier.size(18.dp)) },
+                                                                    text = { Text(lbl) },
+                                                                    onClick = { quickPriority = pr; showQuickPriorityMenu = false }
+                                                                )
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                Box {
-                                                    TextButton(onClick = { showQuickListMenu = true }) {
-                                                        Text(quickListName, fontSize = 11.sp, color = TaktPurpleGlow)
-                                                    }
-                                                    DropdownMenu(expanded = showQuickListMenu, onDismissRequest = { showQuickListMenu = false }) {
-                                                        (listOf("Inbox") + state.lists).distinct().forEach { ln ->
-                                                            DropdownMenuItem(text = { Text(ln) }, onClick = { quickListName = ln; showQuickListMenu = false })
+                                                    // # Tag button inserts '#' and opens autocomplete / menu
+                                                    Box {
+                                                        IconButton(modifier = Modifier.size(34.dp), onClick = {
+                                                            if (state.tags.isNotEmpty() && !quickTitle.endsWith("#")) {
+                                                                quickTitle = if (quickTitle.isBlank() || quickTitle.endsWith(" ")) "$quickTitle#" else "$quickTitle #"
+                                                            } else {
+                                                                showQuickTagMenu = true
+                                                            }
+                                                        }) {
+                                                            Icon(Icons.Default.Tag, null, tint = if (quickTag.isNotBlank()) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                                        }
+                                                        DropdownMenu(expanded = showQuickTagMenu, onDismissRequest = { showQuickTagMenu = false }) {
+                                                            DropdownMenuItem(text = { Text("No Tag") }, onClick = { quickTag = ""; showQuickTagMenu = false })
+                                                            state.tags.forEach { tg ->
+                                                                DropdownMenuItem(text = { Text("#$tg") }, onClick = { quickTag = tg; showQuickTagMenu = false })
+                                                            }
                                                         }
                                                     }
-                                                }
-                                                IconButton(modifier = Modifier.size(34.dp), onClick = {
-                                                    val draft = TaskItem(title = quickTitle, description = quickDesc, listName = quickListName, dueDateIso = quickDateIso, priority = quickPriority, quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority), tags = if (quickTag.isNotBlank()) listOf(quickTag) else emptyList())
-                                                    showQuickAddBar = false
-                                                    editorTask = draft to true
-                                                }) { Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor", modifier = Modifier.size(17.dp)) }
-                                                Spacer(Modifier.weight(1f))
-                                                IconButton(onClick = {
-                                                    if (quickTitle.isNotBlank()) {
-                                                        val parsed = TaktQuickParse.parse(quickTitle)
-                                                        val finalTags = listOfNotNull(parsed.tag, quickTag.ifBlank { null }).distinct()
-                                                        val item = TaskItem(
-                                                            title = parsed.cleanTitle.ifBlank { quickTitle.trim() },
-                                                            description = quickDesc.trim(),
-                                                            listName = activeListFilter ?: quickListName,
-                                                            dueDateIso = parsed.dueDateIso ?: quickDateIso,
-                                                            isAllDay = parsed.startMinutes == null,
-                                                            startMinutes = parsed.startMinutes,
-                                                            priority = quickPriority,
-                                                            quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority),
-                                                            tags = finalTags
+                                                    // ~ List icon button
+                                                    Box {
+                                                        IconButton(modifier = Modifier.size(34.dp), onClick = { showQuickListMenu = true }) {
+                                                            Icon(Icons.Default.DriveFileMove, null, tint = if (quickListName != "Inbox") TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                                        }
+                                                        DropdownMenu(expanded = showQuickListMenu, onDismissRequest = { showQuickListMenu = false }) {
+                                                            allListsWithIcons.forEach { (ln, ic) ->
+                                                                DropdownMenuItem(
+                                                                    text = { Text("$ic  $ln") },
+                                                                    onClick = { quickListName = ln; showQuickListMenu = false }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    // ... More Menu (Full-Screen, Template, Settings)
+                                                    Box {
+                                                        IconButton(modifier = Modifier.size(34.dp), onClick = { showQuickMoreMenu = true }) {
+                                                            Icon(Icons.Default.MoreHoriz, contentDescription = "More", modifier = Modifier.size(19.dp))
+                                                        }
+                                                        DropdownMenu(expanded = showQuickMoreMenu, onDismissRequest = { showQuickMoreMenu = false }) {
+                                                            DropdownMenuItem(
+                                                                leadingIcon = { Icon(Icons.Default.OpenInFull, null, modifier = Modifier.size(18.dp)) },
+                                                                text = { Text("Full-Screen") },
+                                                                onClick = {
+                                                                    showQuickMoreMenu = false
+                                                                    val draft = quickDraftExtra.copy(
+                                                                        title = quickTitle,
+                                                                        description = quickDesc,
+                                                                        listName = quickListName,
+                                                                        dueDateIso = quickDateIso,
+                                                                        priority = quickPriority,
+                                                                        quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority),
+                                                                        tags = if (quickTag.isNotBlank()) listOf(quickTag) else emptyList()
+                                                                    )
+                                                                    showQuickAddBar = false
+                                                                    editorTask = draft to true
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                                                                text = { Text("Template") },
+                                                                onClick = {
+                                                                    showQuickMoreMenu = false
+                                                                    quickTitle = if (quickTitle.isBlank()) "Daily Review" else quickTitle
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                leadingIcon = { Icon(Icons.Default.Settings, null, modifier = Modifier.size(18.dp)) },
+                                                                text = { Text("Settings") },
+                                                                onClick = {
+                                                                    showQuickMoreMenu = false
+                                                                    showQuickAddBar = false
+                                                                    showSettings = true
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.weight(1f))
+                                                    // Dynamic Send button (muted when blank, bright purple when typing)
+                                                    val canSend = quickTitle.isNotBlank()
+                                                    IconButton(
+                                                        enabled = canSend,
+                                                        onClick = {
+                                                            val parsed = TaktQuickParse.parse(quickTitle)
+                                                            val finalTags = listOfNotNull(parsed.tag, quickTag.ifBlank { null }).distinct()
+                                                            val item = quickDraftExtra.copy(
+                                                                id = java.util.UUID.randomUUID().toString(),
+                                                                title = parsed.cleanTitle.ifBlank { quickTitle.trim() },
+                                                                description = quickDesc.trim(),
+                                                                listName = activeListFilter ?: quickListName,
+                                                                dueDateIso = parsed.dueDateIso ?: quickDateIso,
+                                                                isAllDay = if (parsed.startMinutes != null) false else quickDraftExtra.isAllDay,
+                                                                startMinutes = parsed.startMinutes ?: quickDraftExtra.startMinutes,
+                                                                priority = quickPriority,
+                                                                quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority),
+                                                                tags = finalTags
+                                                            )
+                                                            val mergedTags = (state.tags + finalTags).distinct()
+                                                            persist(state.copy(tasks = state.tasks + item, tags = mergedTags))
+                                                            quickTitle = ""; quickDesc = ""; quickTag = ""
+                                                            quickDraftExtra = TaskItem(title = "")
+                                                            showQuickAddBar = false
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Default.Send,
+                                                            contentDescription = "Add",
+                                                            tint = if (canSend) TaktPurple else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                                                         )
-                                                        val mergedTags = (state.tags + finalTags).distinct()
-                                                        persist(state.copy(tasks = state.tasks + item, tags = mergedTags))
-                                                        quickTitle = ""; quickDesc = ""; quickTag = ""
-                                                        showQuickAddBar = false
                                                     }
-                                                }) { Icon(Icons.Default.Send, null, tint = TaktPurple) }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // Circular Undo button bottom-left
-                            if (undoTaskState != null && !showQuickAddBar) {
+                            // Circular Undo button bottom-left (restores completed OR deleted tasks)
+                            if ((undoTaskState != null || undoDeletedTasks.isNotEmpty()) && !showQuickAddBar && selectedIds.isEmpty()) {
                                 SmallFloatingActionButton(
                                     onClick = {
-                                        val prev = undoTaskState!!
-                                        persist(state.copy(tasks = state.tasks.map { if (it.id == prev.id) prev else it }))
-                                        undoTaskState = null
+                                        if (undoDeletedTasks.isNotEmpty()) {
+                                            persist(state.copy(tasks = state.tasks + undoDeletedTasks))
+                                            undoDeletedTasks = emptyList()
+                                        } else if (undoTaskState != null) {
+                                            val prev = undoTaskState!!
+                                            persist(state.copy(tasks = state.tasks.map { if (it.id == prev.id) prev else it }))
+                                            undoTaskState = null
+                                        }
                                     },
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    containerColor = TaktPurple,
+                                    contentColor = Color.White,
                                     modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
                                 ) { Icon(Icons.Default.Undo, contentDescription = "Undo") }
                             }
 
-                            if (!showQuickAddBar) {
+                            // TickTick-style 5-action bottom bar during Multi-Select mode
+                            if (selectedIds.isNotEmpty()) {
+                                Surface(
+                                    tonalElevation = 10.dp,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { showMultiDateDialog = true }) {
+                                            Icon(Icons.Default.CalendarMonth, contentDescription = "Date")
+                                        }
+                                        IconButton(onClick = { showMultiSectionDialog = true }) {
+                                            Icon(Icons.Default.GridView, contentDescription = "Section")
+                                        }
+                                        IconButton(onClick = { showMoveDialog = true }) {
+                                            Icon(Icons.Default.DriveFileMove, contentDescription = "Move to List")
+                                        }
+                                        IconButton(onClick = {
+                                            val deleted = state.tasks.filter { it.id in selectedIds }
+                                            undoDeletedTasks = deleted
+                                            persist(state.copy(tasks = state.tasks.filterNot { it.id in selectedIds }))
+                                            selectedIds = emptySet()
+                                        }) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFEF4444))
+                                        }
+                                        Box {
+                                            IconButton(onClick = { showMultiMoreMenu = true }) {
+                                                Icon(Icons.Default.MoreHoriz, contentDescription = "More")
+                                            }
+                                            DropdownMenu(expanded = showMultiMoreMenu, onDismissRequest = { showMultiMoreMenu = false }) {
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Done") },
+                                                    onClick = {
+                                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true) else it }))
+                                                        selectedIds = emptySet(); showMultiMoreMenu = false
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.PushPin, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Pin") },
+                                                    onClick = {
+                                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(pinned = !it.pinned) else it }))
+                                                        selectedIds = emptySet(); showMultiMoreMenu = false
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Set Priority") },
+                                                    onClick = { showMultiMoreMenu = false; showMultiPriorityDialog = true }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.Tag, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Tags") },
+                                                    onClick = { showMultiMoreMenu = false; showMultiTagsDialog = true }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Duplicate") },
+                                                    onClick = {
+                                                        val copies = state.tasks.filter { it.id in selectedIds }.map {
+                                                            it.copy(id = java.util.UUID.randomUUID().toString(), title = "${it.title} Copied", completed = false)
+                                                        }
+                                                        persist(state.copy(tasks = state.tasks + copies))
+                                                        Toast.makeText(ctx, "Duplicated", Toast.LENGTH_SHORT).show()
+                                                        selectedIds = emptySet(); showMultiMoreMenu = false
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    leadingIcon = { Icon(Icons.Default.Send, null, modifier = Modifier.size(18.dp)) },
+                                                    text = { Text("Share") },
+                                                    onClick = {
+                                                        val body = state.tasks.filter { it.id in selectedIds }.joinToString("
+") { "• ${it.title}" }
+                                                        val sendIntent = Intent().apply {
+                                                            action = Intent.ACTION_SEND
+                                                            putExtra(Intent.EXTRA_TEXT, body)
+                                                            type = "text/plain"
+                                                        }
+                                                        ctx.startActivity(Intent.createChooser(sendIntent, "Share tasks"))
+                                                        showMultiMoreMenu = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!showQuickAddBar && selectedIds.isEmpty()) {
                                 FloatingActionButton(
                                     onClick = { showQuickAddBar = true },
                                     containerColor = TaktPurple,
@@ -1032,5 +1296,170 @@ fun TaktApp(
                 dismissButton = { TextButton(onClick = { showAddFilterDialog = false }) { Text(if (isAr) "إلغاء" else "Cancel") } }
             )
         }
+    }
+
+    // --- Quick-Add Date | Duration Sheet ---
+    if (showQuickDateSheet) {
+        val is24h = state.settings.timeFormat == TimeFormatMode.H24 ||
+            (state.settings.timeFormat == TimeFormatMode.SYSTEM && android.text.format.DateFormat.is24HourFormat(ctx))
+        DateDurationSheet(
+            task = quickDraftExtra.copy(dueDateIso = quickDateIso),
+            settings = state.settings,
+            is24h = is24h,
+            onApply = { updated ->
+                quickDateIso = updated.dueDateIso.ifBlank { todayIso }
+                quickDraftExtra = updated
+                showQuickDateSheet = false
+            },
+            onDismiss = { showQuickDateSheet = false }
+        )
+    }
+
+    // --- Multi-Select Date Shortcut Dialog ---
+    if (showMultiDateDialog) {
+        val nextMonIso = remember {
+            val c = TaktDates.todayCalendar()
+            val dow = c.get(Calendar.DAY_OF_WEEK)
+            val delta = ((Calendar.MONDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
+            TaktDates.offsetFromTodayIso(delta)
+        }
+        AlertDialog(
+            onDismissRequest = { showMultiDateDialog = false },
+            title = { Text("Set Date") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf(
+                            "Today" to todayIso,
+                            "Tomorrow" to tomorrowIso,
+                            "Next Mon" to nextMonIso,
+                            "Clear" to ""
+                        ).forEach { (lbl, targetIso) ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(dueDateIso = targetIso) else it }))
+                                        selectedIds = emptySet()
+                                        showMultiDateDialog = false
+                                    }
+                                    .padding(10.dp)
+                            ) {
+                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (lbl == "Clear") Color(0xFFEF4444) else TaktPurpleGlow)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMultiDateDialog = false }) { Text("CLOSE") }
+            }
+        )
+    }
+
+    // --- Multi-Select Move to Section Dialog ---
+    if (showMultiSectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showMultiSectionDialog = false },
+            title = { Text("Move to Another Section") },
+            text = {
+                Column {
+                    listOf("Overdue" to TaktDates.offsetFromTodayIso(-1), "Today" to todayIso).forEach { (lbl, iso) ->
+                        TextButton(
+                            onClick = {
+                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(dueDateIso = iso) else it }))
+                                selectedIds = emptySet()
+                                showMultiSectionDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(lbl, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMultiSectionDialog = false }) { Text("CANCEL") } }
+        )
+    }
+
+    // --- Multi-Select Priority Dialog ---
+    if (showMultiPriorityDialog) {
+        AlertDialog(
+            onDismissRequest = { showMultiPriorityDialog = false },
+            title = { Text("Priority") },
+            text = {
+                Column {
+                    listOf(
+                        TaskPriority.HIGH to "High Priority",
+                        TaskPriority.MEDIUM to "Medium Priority",
+                        TaskPriority.LOW to "Low Priority",
+                        TaskPriority.NONE to "No Priority"
+                    ).forEach { (pr, lbl) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    persist(state.copy(tasks = state.tasks.map {
+                                        if (it.id in selectedIds) it.copy(priority = pr, quadrant = TaktPrioritySync.priorityToQuadrant(pr)) else it
+                                    }))
+                                    selectedIds = emptySet()
+                                    showMultiPriorityDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Flag, null, tint = priorityColor(pr))
+                            Spacer(Modifier.width(12.dp))
+                            Text(lbl)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMultiPriorityDialog = false }) { Text("CANCEL") } }
+        )
+    }
+
+    // --- Multi-Select Tags Dialog ---
+    if (showMultiTagsDialog) {
+        var newTagInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMultiTagsDialog = false },
+            title = { Text("Add Tag") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newTagInput,
+                        onValueChange = { newTagInput = it },
+                        placeholder = { Text("Input a tag") },
+                        singleLine = true
+                    )
+                    state.tags.forEach { tg ->
+                        TextButton(
+                            onClick = {
+                                persist(state.copy(tasks = state.tasks.map {
+                                    if (it.id in selectedIds) it.copy(tags = (it.tags + tg).distinct()) else it
+                                }))
+                                selectedIds = emptySet()
+                                showMultiTagsDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("#$tg", modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val tg = newTagInput.trim().removePrefix("#")
+                    if (tg.isNotBlank()) {
+                        persist(state.copy(
+                            tasks = state.tasks.map { if (it.id in selectedIds) it.copy(tags = (it.tags + tg).distinct()) else it },
+                            tags = (state.tags + tg).distinct()
+                        ))
+                    }
+                    selectedIds = emptySet()
+                    showMultiTagsDialog = false
+                }) { Text("OK", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { showMultiTagsDialog = false }) { Text("CANCEL") } }
+        )
     }
 }

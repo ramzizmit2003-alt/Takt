@@ -9,6 +9,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -398,7 +400,7 @@ internal fun InteractiveTimelineDialog(
 
                             // Draggable / resizable task duration block
                             val blockTopDp = hourHeightDp * (startMin / 60f) + 6.dp
-                            val blockHeightDp = (hourHeightDp * (durationMin / 60f)).coerceAtLeast(24.dp)
+                            val blockHeightDp = (hourHeightDp * (durationMin / 60f)).coerceAtLeast(30.dp)
                             var dragStartAccum by remember { mutableFloatStateOf(0f) }
                             var dragEndAccum by remember { mutableFloatStateOf(0f) }
                             var dragMoveAccum by remember { mutableFloatStateOf(0f) }
@@ -429,23 +431,39 @@ internal fun InteractiveTimelineDialog(
                                         )
                                     }
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.Top
-                                ) {
-                                    Text(
-                                        "${formatCompactTime(startMin, is24h)} - ${formatCompactTime(endMin, is24h)}",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1
-                                    )
-                                    if (durationMin >= 30) {
+                                if (durationMin <= 60) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${formatCompactTime(startMin, is24h)} - ${formatCompactTime(endMin, is24h)}  •  ${formatDurationLabel(durationMin)}",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalArrangement = Arrangement.Top
+                                    ) {
+                                        Text(
+                                            "${formatCompactTime(startMin, is24h)} - ${formatCompactTime(endMin, is24h)}",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            maxLines = 1
+                                        )
                                         Text(
                                             formatDurationLabel(durationMin),
-                                            color = Color.White.copy(alpha = 0.85f),
+                                            color = Color.White.copy(alpha = 0.9f),
                                             fontSize = 11.sp,
                                             maxLines = 1
                                         )
@@ -564,6 +582,22 @@ internal fun InteractiveTimelineDialog(
                         TimeStepperColumn(
                             label = "Hour",
                             value = if (is24h) curH else (if (curH % 12 == 0) 12 else curH % 12),
+                            maxValue = if (is24h) 23 else 12,
+                            onSetDirect = { entered ->
+                                val nextH = if (is24h) {
+                                    entered.coerceIn(0, 23)
+                                } else {
+                                    val h12 = entered.coerceIn(1, 12) % 12
+                                    if (curH < 12) h12 else h12 + 12
+                                }
+                                val next = nextH * 60 + curM
+                                if (pickTab == 0) {
+                                    startMin = next
+                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
+                                } else {
+                                    endMin = next.coerceAtLeast(startMin + 1)
+                                }
+                            },
                             onInc = {
                                 val next = ((curH + 1) % 24) * 60 + curM
                                 if (pickTab == 0) {
@@ -587,15 +621,36 @@ internal fun InteractiveTimelineDialog(
                         TimeStepperColumn(
                             label = "Min",
                             value = curM,
+                            maxValue = 59,
                             onInc = {
-                                val nextM = (curM + 15) % 60
+                                val nextM = (curM + 1) % 60
                                 val next = curH * 60 + nextM
-                                if (pickTab == 0) startMin = next else endMin = next.coerceAtLeast(startMin + 15)
+                                if (pickTab == 0) {
+                                    startMin = next
+                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
+                                } else {
+                                    endMin = next.coerceAtLeast(startMin + 1)
+                                }
                             },
                             onDec = {
-                                val nextM = (curM + 45) % 60
+                                val nextM = (curM + 59) % 60
                                 val next = curH * 60 + nextM
-                                if (pickTab == 0) startMin = next else endMin = next.coerceAtLeast(startMin + 15)
+                                if (pickTab == 0) {
+                                    startMin = next
+                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
+                                } else {
+                                    endMin = next.coerceAtLeast(startMin + 1)
+                                }
+                            },
+                            onSetDirect = { entered ->
+                                val clamped = entered.coerceIn(0, 59)
+                                val next = curH * 60 + clamped
+                                if (pickTab == 0) {
+                                    startMin = next
+                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
+                                } else {
+                                    endMin = next.coerceAtLeast(startMin + 1)
+                                }
                             }
                         )
                         if (!is24h) {
@@ -644,18 +699,61 @@ internal fun InteractiveTimelineDialog(
 private fun TimeStepperColumn(
     label: String,
     value: Int,
+    maxValue: Int = 59,
     onInc: () -> Unit,
-    onDec: () -> Unit
+    onDec: () -> Unit,
+    onSetDirect: (Int) -> Unit = {}
 ) {
+    var showEdit by remember { mutableStateOf(false) }
+    var draft by remember(value) { mutableStateOf(value.toString()) }
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(onClick = onInc, modifier = Modifier.size(34.dp)) {
             Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
         }
-        Text(String.format(Locale.US, "%02d", value), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(
+            String.format(Locale.US, "%02d", value),
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = TaktPurpleGlow,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(TaktPurple.copy(alpha = 0.14f))
+                .clickable {
+                    draft = String.format(Locale.US, "%02d", value)
+                    showEdit = true
+                }
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        )
         Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         IconButton(onClick = onDec, modifier = Modifier.size(34.dp)) {
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
         }
+    }
+
+    if (showEdit) {
+        AlertDialog(
+            onDismissRequest = { showEdit = false },
+            title = { Text("Enter $label") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { s -> draft = s.filter { it.isDigit() }.take(2) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    placeholder = { Text("0..$maxValue") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    draft.toIntOrNull()?.let { onSetDirect(it.coerceIn(0, maxValue)) }
+                    showEdit = false
+                }) { Text("OK", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEdit = false }) { Text("CANCEL") }
+            }
+        )
     }
 }
 
