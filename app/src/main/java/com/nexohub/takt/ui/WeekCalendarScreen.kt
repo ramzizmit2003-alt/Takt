@@ -6,7 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -50,6 +52,7 @@ fun WeekCalendarScreen(
     tasks: List<TaskItem>,
     settings: TaktSettings,
     onCreateTaskAt: (String, Int) -> Unit,
+    onCreateTaskWithRange: ((String, Int, Int) -> Unit)? = null,
     onUpdateTask: (TaskItem) -> Unit,
     onDeleteTask: (TaskItem) -> Unit,
     onDuplicateTask: (TaskItem) -> Unit,
@@ -66,7 +69,7 @@ fun WeekCalendarScreen(
     var weekOffset by remember { mutableIntStateOf(0) }
     var selectedDayIso by remember { mutableStateOf(todayIso) }
     var viewMode by remember { mutableStateOf("WEEK") } // LIST, MONTH, DAY, 3DAY, WEEK
-    var showViewMenu by remember { mutableStateOf(false) }
+    var showViewStrip by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showArrangeDrawer by remember { mutableStateOf(false) }
     var arrangeTab by remember { mutableIntStateOf(0) } // 0=List, 1=Priority
@@ -149,16 +152,7 @@ fun WeekCalendarScreen(
                         selectedDayIso = todayIso
                     }
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "W$weekNum",
-                    fontSize = 11.sp,
-                    color = TaktPurpleGlow,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(TaktPurple.copy(alpha = 0.16f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { weekOffset-- }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.ChevronLeft, contentDescription = "Prev week", modifier = Modifier.size(18.dp))
                 }
@@ -170,34 +164,13 @@ fun WeekCalendarScreen(
                 IconButton(onClick = { showArrangeDrawer = true }) {
                     Icon(Icons.Default.FormatListBulleted, contentDescription = "Arrange Tasks", tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
                 }
-                // View Switcher (List / Month / Day / 3 Day / Week)
-                Box {
-                    IconButton(onClick = { showViewMenu = true }) {
-                        Icon(Icons.Default.DateRange, contentDescription = "View Mode")
-                    }
-                    DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
-                        listOf(
-                            "LIST" to "List",
-                            "MONTH" to "Month",
-                            "DAY" to "Day",
-                            "3DAY" to "3 Day",
-                            "WEEK" to "Week"
-                        ).forEach { (key, label) ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        label,
-                                        fontWeight = if (viewMode == key) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (viewMode == key) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
-                                    )
-                                },
-                                leadingIcon = {
-                                    if (viewMode == key) Icon(Icons.Default.Check, null, tint = TaktPurpleGlow, modifier = Modifier.size(16.dp))
-                                },
-                                onClick = { viewMode = key; showViewMenu = false }
-                            )
-                        }
-                    }
+                // Inline TickTick-style View Switcher toggle
+                IconButton(onClick = { showViewStrip = !showViewStrip }) {
+                    Icon(
+                        Icons.Default.DateRange,
+                        contentDescription = "View Mode",
+                        tint = if (showViewStrip) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
+                    )
                 }
                 // More menu
                 Box {
@@ -226,6 +199,56 @@ fun WeekCalendarScreen(
                                 ctx.startActivity(Intent.createChooser(intent, "Share Schedule"))
                             }
                         )
+                    }
+                }
+            }
+
+            if (showViewStrip) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            Triple("LIST", "List", Icons.Default.FormatListBulleted),
+                            Triple("MONTH", "Month", Icons.Default.CalendarMonth),
+                            Triple("DAY", "Day", Icons.Default.Today),
+                            Triple("3DAY", "3 Day", Icons.Default.ViewDay),
+                            Triple("WEEK", "Week", Icons.Default.DateRange)
+                        ).forEach { (key, label, icon) ->
+                            val isSel = viewMode == key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) TaktPurple.copy(alpha = 0.22f) else Color.Transparent)
+                                    .clickable {
+                                        viewMode = key
+                                        showViewStrip = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    icon,
+                                    contentDescription = label,
+                                    tint = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -354,7 +377,21 @@ fun WeekCalendarScreen(
 
                 ) {
                     // Weekday Header Strip
-                    Row(modifier = Modifier.fillMaxWidth().padding(start = 44.dp, end = 4.dp, bottom = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.width(44.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "W$weekNum",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         visibleDays.forEach { iso ->
                             val isToday = iso == todayIso
                             val isSel = iso == selectedDayIso
@@ -468,6 +505,96 @@ fun WeekCalendarScreen(
                                                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                                                 .clickable { onCreateTaskAt(iso, h * 60) }
                                         )
+                                    }
+                                }
+                            }
+
+                            // Long-press & Drag-to-Create live state
+                            val density = LocalDensity.current
+                            val hourHeightPx = with(density) { hourHeight.toPx() }
+                            val pxPerMin = hourHeightPx / 60f
+                            var dragCreateDayIso by remember { mutableStateOf<String?>(null) }
+                            var dragCreateStartMin by remember { mutableIntStateOf(0) }
+                            var dragCreateEndMin by remember { mutableIntStateOf(0) }
+
+                            // Long-press + Drag empty slot overlay (sits behind timed task blocks)
+                            Row(modifier = Modifier.matchParentSize().padding(start = 44.dp)) {
+                                visibleDays.forEach { iso ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(hourHeight * 24)
+                                            .pointerInput(iso, hourHeightPx) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = { offset ->
+                                                        val rawMin = ((offset.y / pxPerMin) / 15f).roundToInt() * 15
+                                                        val sMin = rawMin.coerceIn(0, 1410)
+                                                        dragCreateDayIso = iso
+                                                        dragCreateStartMin = sMin
+                                                        dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
+                                                        val clamped = curMin.coerceIn(0, 1440)
+                                                        if (clamped >= dragCreateStartMin + 15) {
+                                                            dragCreateEndMin = clamped
+                                                        } else if (clamped < dragCreateStartMin) {
+                                                            dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        val targetIso = dragCreateDayIso
+                                                        val s = dragCreateStartMin
+                                                        val dur = (dragCreateEndMin - s).coerceAtLeast(15)
+                                                        dragCreateDayIso = null
+                                                        if (targetIso != null) {
+                                                            if (onCreateTaskWithRange != null) {
+                                                                onCreateTaskWithRange(targetIso, s, dur)
+                                                            } else {
+                                                                onCreateTaskAt(targetIso, s)
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        dragCreateDayIso = null
+                                                    }
+                                                )
+                                            }
+                                    ) {
+                                        if (dragCreateDayIso == iso) {
+                                            val s = dragCreateStartMin.coerceIn(0, 1425)
+                                            val dur = (dragCreateEndMin - s).coerceAtLeast(15)
+                                            val topDp = hourHeight * (s / 60f)
+                                            val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(28.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 1.dp)
+                                                    .offset(y = topDp)
+                                                    .height(hDp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(TaktPurple.copy(alpha = 0.85f))
+                                                    .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        if (isAr) "إضافة مهمة" else "Add a task",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        "${formatCompactTime(s, is24h)} - ${formatCompactTime(s + dur, is24h)}",
+                                                        color = Color.White.copy(alpha = 0.9f),
+                                                        fontSize = 8.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

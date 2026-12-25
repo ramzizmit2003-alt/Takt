@@ -78,7 +78,7 @@ fun TaktApp(
     var showViewDialog by remember { mutableStateOf(false) }
     var groupByPriority by remember { mutableStateOf(true) }
     var collapsedSections by remember { mutableStateOf(setOf<String>()) }
-    var todayChip by remember { mutableStateOf("All") } // All, Overdue, Today, Habit
+    var todayChip by remember { mutableStateOf("") } // All, Overdue, Today, Habit
     var quickListName by remember { mutableStateOf("Inbox") }
     var showQuickListMenu by remember { mutableStateOf(false) }
     var showQuickTagMenu by remember { mutableStateOf(false) }
@@ -458,29 +458,38 @@ fun TaktApp(
                                     }
                                 }
 
-                                // Quick-Filter Chips above Today (All | Overdue | Today | Habit)
+                                // Today Filter Chips: NO "All" chip; show ONLY when >= 2 non-empty categories exist
                                 if (activeSmartList == SmartListType.TODAY) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val hasOverdue = remember(state.tasks, todayIso) {
-                                            state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+                                    val hasOverdueCat = remember(state.tasks, todayIso) {
+                                        state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+                                    }
+                                    val hasTodayCat = remember(state.tasks, todayIso) {
+                                        state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso == todayIso }
+                                    }
+                                    val hasHabitCat = remember(state.habits) { state.habits.isNotEmpty() }
+                                    val chipList = remember(hasOverdueCat, hasTodayCat, hasHabitCat) {
+                                        buildList {
+                                            if (hasOverdueCat) add("Overdue")
+                                            if (hasTodayCat) add("Today")
+                                            if (hasHabitCat) add("Habit")
                                         }
-                                        val chipList = remember(hasOverdue, state.habits) {
-                                            buildList {
-                                                add("All")
-                                                if (hasOverdue) add("Overdue")
-                                                add("Today")
-                                                if (state.habits.isNotEmpty() || todayChip == "Habit") add("Habit")
+                                    }
+                                    if (todayChip.isNotBlank() && todayChip !in chipList) {
+                                        todayChip = ""
+                                    }
+                                    if (chipList.size >= 2) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            chipList.forEach { chip ->
+                                                val isSel = todayChip == chip
+                                                FilterChip(
+                                                    selected = isSel,
+                                                    onClick = { todayChip = if (isSel) "" else chip },
+                                                    label = { Text(chip, fontSize = 11.sp) }
+                                                )
                                             }
-                                        }
-                                        chipList.forEach { chip ->
-                                            FilterChip(
-                                                selected = todayChip == chip,
-                                                onClick = { todayChip = chip },
-                                                label = { Text(chip, fontSize = 11.sp) }
-                                            )
                                         }
                                     }
                                 }
@@ -567,9 +576,9 @@ fun TaktApp(
                                         val overdue = activeTasks.filter { it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
                                         val todayOnly = activeTasks.filter { it.dueDateIso.isBlank() || it.dueDateIso >= todayIso }
                                         buildList {
-                                            if ((todayChip == "All" || todayChip == "Overdue") && overdue.isNotEmpty()) add("OVERDUE" to overdue)
-                                            if ((todayChip == "All" || todayChip == "Today") && todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
-                                            if ((todayChip == "All" || todayChip == "Today") && doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                            if ((todayChip.isBlank() || todayChip == "Overdue") && overdue.isNotEmpty()) add("OVERDUE" to overdue)
+                                            if ((todayChip.isBlank() || todayChip == "Today") && todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
+                                            if ((todayChip.isBlank() || todayChip == "Today") && doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
                                         }
                                     } else if (groupByPriority) {
                                         val high = activeTasks.filter { it.priority == TaskPriority.HIGH }
@@ -679,7 +688,7 @@ fun TaktApp(
                                     }
 
                                     // Inline TODAY'S HABIT section
-                                    if (activeSmartList == SmartListType.TODAY && (todayChip == "All" || todayChip == "Habit") && state.habits.isNotEmpty()) {
+                                    if (activeSmartList == SmartListType.TODAY && (todayChip.isBlank() || todayChip == "Habit") && state.habits.isNotEmpty()) {
                                         item {
                                             Spacer(Modifier.height(10.dp))
                                             Text(
@@ -1114,6 +1123,9 @@ fun TaktApp(
                             folders = state.folders,
                             onCreateTaskAt = { iso, startMin ->
                                 editorTask = TaskItem(title = "", dueDateIso = iso, isAllDay = false, startMinutes = startMin, durationMinutes = 60) to true
+                            },
+                            onCreateTaskWithRange = { iso, startMin, durMin ->
+                                editorTask = TaskItem(title = "", dueDateIso = iso, isAllDay = false, startMinutes = startMin, durationMinutes = durMin) to true
                             },
                             onUpdateTask = { upd ->
                                 val exists = state.tasks.any { it.id == upd.id }
