@@ -18,7 +18,7 @@
         android:orientation="vertical"
         android:padding="12dp">
 
-        <!-- Header row: [Today 25]  <  Dec  >  %  +  ⋮ -->
+        <!-- Header row: [Logo] [Today 25]  <  Dec  >  %  +  ⋮ -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -32,7 +32,6 @@
                 android:src="@drawable/takt_logo"
                 android:contentDescription="@string/app_name" />
 
-            <!-- Quick jump back to Today badge -->
             <TextView
                 android:id="@+id/widget_today_btn"
                 android:layout_width="24dp"
@@ -45,7 +44,6 @@
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
-            <!-- Centered month navigation -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -120,13 +118,12 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Slim progress bar -->
         <ProgressBar
             android:id="@+id/widget_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
             android:layout_height="3dp"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:max="100"
             android:progress="0"
             android:progressBackgroundTint="#2D234A"
@@ -137,47 +134,40 @@
             android:id="@+id/widget_week_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:layout_marginBottom="4dp"
             android:orientation="horizontal">
 
-            <LinearLayout android:id="@+id/widget_day_0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="S" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_0" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="20" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="M" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_1" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="21" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_2" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="22" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="W" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_3" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="23" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_4" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_4" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="24" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_5" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="F" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_5" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="25" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
-
-            <LinearLayout android:id="@+id/widget_day_6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="2dp" android:paddingBottom="2dp">
+            <LinearLayout android:id="@+id/widget_day_6" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:orientation="vertical" android:paddingTop="1dp" android:paddingBottom="1dp">
                 <TextView android:id="@+id/widget_day_lbl_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="S" android:textColor="#C4B5FD" android:textSize="10sp" />
                 <TextView android:id="@+id/widget_day_num_6" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginTop="1dp" android:gravity="center" android:text="26" android:textColor="#FAF8FF" android:textSize="11sp" android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Empty state (tappable to quick-add for the selected day) -->
         <TextView
             android:id="@+id/widget_empty"
             android:layout_width="match_parent"
@@ -189,17 +179,19 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
-        <!-- Task row 1 -->
+        <!-- Task row 1 (separate left checkbox for clean LTR/RTL alignment + larger 14sp title) -->
         <LinearLayout
             android:id="@+id/widget_task_row_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
+            android:layoutDirection="ltr"
             android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp">
-            <TextView android:id="@+id/widget_task_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:text="☐ No tasks scheduled" android:textColor="#FAF8FF" android:textSize="12sp" />
-            <TextView android:id="@+id/widget_task_time_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="11sp" />
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+            <TextView android:id="@+id/widget_task_check_1" android:layout_width="22dp" android:layout_height="wrap_content" android:gravity="center" android:text="☐" android:textColor="#A78BFA" android:textSize="16sp" />
+            <TextView android:id="@+id/widget_task_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:gravity="start|center_vertical" android:paddingStart="6dp" android:singleLine="true" android:text="No tasks scheduled" android:textAlignment="viewStart" android:textColor="#FAF8FF" android:textSize="14sp" />
+            <TextView android:id="@+id/widget_task_time_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="12sp" />
         </LinearLayout>
 
         <!-- Task row 2 -->
@@ -208,12 +200,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
+            android:layoutDirection="ltr"
             android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
-            <TextView android:id="@+id/widget_task_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:textColor="#FAF8FF" android:textSize="12sp" />
-            <TextView android:id="@+id/widget_task_time_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="11sp" />
+            <TextView android:id="@+id/widget_task_check_2" android:layout_width="22dp" android:layout_height="wrap_content" android:gravity="center" android:text="☐" android:textColor="#A78BFA" android:textSize="16sp" />
+            <TextView android:id="@+id/widget_task_2" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:gravity="start|center_vertical" android:paddingStart="6dp" android:singleLine="true" android:textColor="#FAF8FF" android:textAlignment="viewStart" android:textSize="14sp" />
+            <TextView android:id="@+id/widget_task_time_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="12sp" />
         </LinearLayout>
 
         <!-- Task row 3 -->
@@ -222,12 +216,14 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
+            android:layoutDirection="ltr"
             android:orientation="horizontal"
-            android:paddingTop="3dp"
-            android:paddingBottom="3dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
-            <TextView android:id="@+id/widget_task_3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:textColor="#FAF8FF" android:textSize="12sp" />
-            <TextView android:id="@+id/widget_task_time_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="11sp" />
+            <TextView android:id="@+id/widget_task_check_3" android:layout_width="22dp" android:layout_height="wrap_content" android:gravity="center" android:text="☐" android:textColor="#A78BFA" android:textSize="16sp" />
+            <TextView android:id="@+id/widget_task_3" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:gravity="start|center_vertical" android:paddingStart="6dp" android:singleLine="true" android:textColor="#FAF8FF" android:textAlignment="viewStart" android:textSize="14sp" />
+            <TextView android:id="@+id/widget_task_time_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="#A78BFA" android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

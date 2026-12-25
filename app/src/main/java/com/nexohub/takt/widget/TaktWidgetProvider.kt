@@ -14,6 +14,7 @@ import com.nexohub.takt.MainActivity
 import com.nexohub.takt.R
 import com.nexohub.takt.data.TaktDates
 import com.nexohub.takt.data.TaktRepository
+import com.nexohub.takt.data.TaskPriority
 import com.nexohub.takt.data.TimeFormatMode
 
 class TaktWidgetProvider : AppWidgetProvider() {
@@ -142,8 +143,7 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 val overdueColor = Color.rgb(239, 68, 68)
 
                 val todayIso = TaktDates.todayIso()
-                val todayNum = TaktDates.dayNumber(todayIso).toString()
-                views.setTextViewText(R.id.widget_today_btn, todayNum)
+                views.setTextViewText(R.id.widget_today_btn, TaktDates.dayNumber(todayIso).toString())
 
                 val pct = TaktDates.todayCompletionPercent(state.tasks)
                 views.setTextViewText(R.id.widget_month, TaktDates.monthShortLabel(offsetWeeks, firstDay))
@@ -201,13 +201,13 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     views.setOnClickPendingIntent(dayContainerIds[i], dayPi)
                 }
 
-                // Filter tasks for the selected day (plus undated if viewing today)
                 val dayTasks = state.tasks
                     .filter { !it.wontDo && (it.dueDateIso == selectedIso || (selectedIso == todayIso && it.dueDateIso.isBlank())) }
                     .sortedBy { it.completed }
                     .take(3)
 
                 val rowContainerIds = intArrayOf(R.id.widget_task_row_1, R.id.widget_task_row_2, R.id.widget_task_row_3)
+                val rowCheckIds = intArrayOf(R.id.widget_task_check_1, R.id.widget_task_check_2, R.id.widget_task_check_3)
                 val rowTextIds = intArrayOf(R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3)
                 val rowTimeIds = intArrayOf(R.id.widget_task_time_1, R.id.widget_task_time_2, R.id.widget_task_time_3)
 
@@ -229,12 +229,20 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_empty, View.GONE)
                     for (i in rowContainerIds.indices) {
                         val cid = rowContainerIds[i]
+                        val chkId = rowCheckIds[i]
                         val tid = rowTextIds[i]
                         val timeId = rowTimeIds[i]
                         if (i < dayTasks.size) {
                             val t = dayTasks[i]
-                            val mark = if (t.completed) "☑ " else "☐ "
-                            views.setTextViewText(tid, mark + t.title)
+                            val priColor = when (t.priority) {
+                                TaskPriority.HIGH -> Color.rgb(239, 68, 68)
+                                TaskPriority.MEDIUM -> Color.rgb(245, 158, 11)
+                                TaskPriority.LOW -> Color.rgb(59, 130, 246)
+                                TaskPriority.NONE -> Color.rgb(167, 139, 250)
+                            }
+                            views.setTextViewText(chkId, if (t.completed) "☑" else "☐")
+                            views.setTextColor(chkId, if (t.completed) subColor else priColor)
+                            views.setTextViewText(tid, t.title)
                             views.setTextColor(tid, if (t.completed) subColor else textColor)
 
                             val timeLabel = when {
@@ -264,7 +272,6 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     }
                 }
 
-                // Back to Today button
                 val todayPi = PendingIntent.getBroadcast(
                     context, widgetId * 100 + 6,
                     Intent(context, TaktWidgetProvider::class.java).apply {
@@ -275,7 +282,6 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 )
                 views.setOnClickPendingIntent(R.id.widget_today_btn, todayPi)
 
-                // Prev/Next week arrows
                 val prevPi = PendingIntent.getBroadcast(
                     context, widgetId * 100 + 1,
                     Intent(context, TaktWidgetProvider::class.java).apply {

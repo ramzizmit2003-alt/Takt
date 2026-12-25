@@ -65,7 +65,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Running / Paused State -->
+    <!-- Running / Paused State with native Chronometer countdown -->
     <LinearLayout
         android:id="@+id/focus_running_group"
         android:layout_width="match_parent"
@@ -84,13 +84,13 @@
             android:textSize="12sp"
             android:textStyle="bold" />
 
-        <TextView
+        <Chronometer
             android:id="@+id/focus_widget_timer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="10dp"
-            android:text="25:00"
+            android:countDown="true"
             android:textColor="#FAF8FF"
             android:textSize="30sp"
             android:textStyle="bold" />

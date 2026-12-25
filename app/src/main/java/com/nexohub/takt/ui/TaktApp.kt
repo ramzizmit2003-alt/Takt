@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -63,6 +65,13 @@ fun TaktApp(
     var showDetails by remember { mutableStateOf(false) }
     var showCompleted by remember { mutableStateOf(false) }
     var showTasksMenu by remember { mutableStateOf(false) }
+    var showViewDialog by remember { mutableStateOf(false) }
+    var groupByPriority by remember { mutableStateOf(true) }
+    var collapsedSections by remember { mutableStateOf(setOf<String>()) }
+    var todayChip by remember { mutableStateOf("All") } // All, Overdue, Today, Habit
+    var quickListName by remember { mutableStateOf("Inbox") }
+    var showQuickListMenu by remember { mutableStateOf(false) }
+    var showQuickTagMenu by remember { mutableStateOf(false) }
     var sortByPriority by remember { mutableStateOf(false) }
 
     // Quick-Add floating bar above keyboard
@@ -387,6 +396,10 @@ fun TaktApp(
                                                 }
                                             )
                                             DropdownMenuItem(
+                                                text = { Text(if (isAr) "العرض" else "View") },
+                                                onClick = { showViewDialog = true; showTasksMenu = false }
+                                            )
+                                            DropdownMenuItem(
                                                 text = { Text(if (isAr) "تحديد متعدد" else "Select") },
                                                 onClick = {
                                                     if (selectedIds.isEmpty() && filteredTasks.isNotEmpty()) {
@@ -424,13 +437,134 @@ fun TaktApp(
                                     }
                                 }
 
-                                // Tasks List + Inline Today's Habit section
+                                // Quick-Filter Chips above Today (All | Overdue | Today | Habit)
+                                if (activeSmartList == SmartListType.TODAY) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf("All", "Overdue", "Today", "Habit").forEach { chip ->
+                                            FilterChip(
+                                                selected = todayChip == chip,
+                                                onClick = { todayChip = chip },
+                                                label = { Text(chip, fontSize = 11.sp) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Helper to render one task card
+                                val renderTaskCard: @Composable (TaskItem) -> Unit = { t ->
+                                    val isSel = t.id in selectedIds
+                                    val pColor = priorityColor(t.priority)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) TaktPurple.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (selectedIds.isNotEmpty()) {
+                                                        selectedIds = if (isSel) selectedIds - t.id else selectedIds + t.id
+                                                    } else editorTask = t to false
+                                                },
+                                                onLongClick = {
+                                                    selectedIds = if (isSel) selectedIds - t.id else selectedIds + t.id
+                                                }
+                                            )
+                                    ) {
+                                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(if (t.completed) TaktPurple else Color.Transparent)
+                                                    .border(2.dp, if (t.completed) TaktPurple else pColor, RoundedCornerShape(5.dp))
+                                                    .clickable {
+                                                        undoTaskState = t
+                                                        playSoundTone(state.settings.soundTone, gentle = true)
+                                                        persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (t.completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            }
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (t.pinned) {
+                                                        Icon(Icons.Default.PushPin, null, tint = TaktPurpleGlow, modifier = Modifier.size(13.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                    }
+                                                    Text(
+                                                        t.title,
+                                                        fontSize = (15f * state.settings.fontSizeScale).sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        textDecoration = if (t.completed && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (showDetails && (t.description.isNotBlank() || t.tags.isNotEmpty() || t.focusedMinutes > 0)) {
+                                                    if (t.description.isNotBlank() && !state.settings.hideNote) {
+                                                        Text(t.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Text(t.listName, fontSize = 10.sp, color = TaktPurpleGlow)
+                                                        t.tags.take(3).forEach { tg -> Text("#$tg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                                        if (t.focusedMinutes > 0) Text("🍅${t.focusedMinutes}m", fontSize = 10.sp, color = TaktPurpleGlow)
+                                                    }
+                                                }
+                                            }
+                                            if (t.dueDateIso.isNotBlank()) {
+                                                Text(
+                                                    TaktDates.friendlyDateLabel(t.dueDateIso, isAr, state.settings.countdownMode),
+                                                    fontSize = 11.sp,
+                                                    color = if (t.dueDateIso < todayIso && !t.completed) Color(0xFFEF4444) else TaktPurpleGlow
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Collapsible sectioned Tasks List + Inline Today's Habit section
+                                val activeTasks = filteredTasks.filter { !it.completed }
+                                val doneTasks = filteredTasks.filter { it.completed }
+                                val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayChip, todayIso) {
+                                    if (activeSmartList == SmartListType.TODAY) {
+                                        val overdue = activeTasks.filter { it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+                                        val todayOnly = activeTasks.filter { it.dueDateIso.isBlank() || it.dueDateIso >= todayIso }
+                                        buildList {
+                                            if ((todayChip == "All" || todayChip == "Overdue") && overdue.isNotEmpty()) add("OVERDUE" to overdue)
+                                            if ((todayChip == "All" || todayChip == "Today") && todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
+                                            if ((todayChip == "All" || todayChip == "Today") && doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                        }
+                                    } else if (groupByPriority) {
+                                        val high = activeTasks.filter { it.priority == TaskPriority.HIGH }
+                                        val med = activeTasks.filter { it.priority == TaskPriority.MEDIUM }
+                                        val low = activeTasks.filter { it.priority == TaskPriority.LOW }
+                                        val none = activeTasks.filter { it.priority == TaskPriority.NONE }
+                                        buildList {
+                                            if (high.isNotEmpty()) add("HIGH" to high)
+                                            if (med.isNotEmpty()) add("MEDIUM" to med)
+                                            if (low.isNotEmpty()) add("LOW" to low)
+                                            if (none.isNotEmpty()) add("NOT SECTIONED" to none)
+                                            if (doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                        }
+                                    } else {
+                                        buildList {
+                                            if (activeTasks.isNotEmpty()) add("TASKS" to activeTasks)
+                                            if (doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                        }
+                                    }
+                                }
+
                                 LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (filteredTasks.isEmpty()) {
+                                    if (sections.isEmpty() && !(activeSmartList == SmartListType.TODAY && todayChip == "Habit")) {
                                         item {
                                             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                                                 Text(
@@ -440,81 +574,43 @@ fun TaktApp(
                                             }
                                         }
                                     }
-                                    items(filteredTasks, key = { it.id }) { t ->
-                                        val isSel = t.id in selectedIds
-                                        val pColor = priorityColor(t.priority)
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (isSel) TaktPurple.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .combinedClickable(
-                                                    onClick = {
-                                                        if (selectedIds.isNotEmpty()) {
-                                                            selectedIds = if (isSel) selectedIds - t.id else selectedIds + t.id
-                                                        } else editorTask = t to false
-                                                    },
-                                                    onLongClick = {
-                                                        selectedIds = if (isSel) selectedIds - t.id else selectedIds + t.id
+                                    sections.forEach { (title, list) ->
+                                        val isCollapsed = title in collapsedSections
+                                        item(key = "sec_$title") {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        collapsedSections = if (isCollapsed) collapsedSections - title else collapsedSections + title
                                                     }
+                                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    title,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (title == "OVERDUE" || title == "HIGH") Color(0xFFEF4444) else TaktPurpleGlow
                                                 )
-                                        ) {
-                                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(20.dp)
-                                                        .clip(RoundedCornerShape(5.dp))
-                                                        .background(if (t.completed) TaktPurple else Color.Transparent)
-                                                        .border(2.dp, if (t.completed) TaktPurple else pColor, RoundedCornerShape(5.dp))
-                                                        .clickable {
-                                                            undoTaskState = t
-                                                            playSoundTone(state.settings.soundTone, gentle = true)
-                                                            persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
-                                                        },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (t.completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                                }
-                                                Spacer(Modifier.width(12.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        if (t.pinned) {
-                                                            Icon(Icons.Default.PushPin, null, tint = TaktPurpleGlow, modifier = Modifier.size(13.dp))
-                                                            Spacer(Modifier.width(4.dp))
-                                                        }
-                                                        Text(
-                                                            t.title,
-                                                            fontSize = (15f * state.settings.fontSizeScale).sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            textDecoration = if (t.completed && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    if (showDetails && (t.description.isNotBlank() || t.tags.isNotEmpty() || t.focusedMinutes > 0)) {
-                                                        if (t.description.isNotBlank() && !state.settings.hideNote) {
-                                                            Text(t.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        }
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                            Text(t.listName, fontSize = 10.sp, color = TaktPurpleGlow)
-                                                            t.tags.take(3).forEach { tg -> Text("#$tg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                                            if (t.focusedMinutes > 0) Text("🍅${t.focusedMinutes}m", fontSize = 10.sp, color = TaktPurpleGlow)
-                                                        }
-                                                    }
-                                                }
-                                                if (t.dueDateIso.isNotBlank()) {
-                                                    Text(
-                                                        TaktDates.friendlyDateLabel(t.dueDateIso, isAr, state.settings.countdownMode),
-                                                        fontSize = 11.sp,
-                                                        color = if (t.dueDateIso < todayIso && !t.completed) Color(0xFFEF4444) else TaktPurpleGlow
-                                                    )
-                                                }
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("${list.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Spacer(Modifier.weight(1f))
+                                                Icon(
+                                                    if (isCollapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
+                                        }
+                                        if (!isCollapsed) {
+                                            items(list, key = { it.id }) { t -> renderTaskCard(t) }
                                         }
                                     }
 
                                     // Inline TODAY'S HABIT section
-                                    if (activeSmartList == SmartListType.TODAY && state.habits.isNotEmpty()) {
+                                    if (activeSmartList == SmartListType.TODAY && (todayChip == "All" || todayChip == "Habit") && state.habits.isNotEmpty()) {
                                         item {
                                             Spacer(Modifier.height(10.dp))
                                             Text(
@@ -546,49 +642,100 @@ fun TaktApp(
                                     }
                                 }
 
-                                // Floating Quick-Add Bar right above keyboard
+                                // Rich Floating Quick-Add Bar with # Tag autocomplete + List & Tag pickers
                                 if (showQuickAddBar) {
+                                    val hashMatch = remember(quickTitle) { Regex("#([\p{L}\p{N}_-]*)$").find(quickTitle) }
+                                    val tagSuggestions = remember(hashMatch, state.tags) {
+                                        if (hashMatch == null) emptyList()
+                                        else {
+                                            val q = hashMatch.groupValues[1].lowercase()
+                                            state.tags.filter { it.lowercase().contains(q) }.take(5)
+                                        }
+                                    }
                                     Surface(tonalElevation = 6.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
                                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (tagSuggestions.isNotEmpty()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    tagSuggestions.forEach { sg ->
+                                                        AssistChip(
+                                                            onClick = {
+                                                                val range = hashMatch!!.range
+                                                                quickTitle = quickTitle.replaceRange(range, "#$sg ")
+                                                                quickTag = sg
+                                                            },
+                                                            label = { Text("#$sg", fontSize = 11.sp) }
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             OutlinedTextField(
                                                 value = quickTitle,
                                                 onValueChange = { quickTitle = it },
-                                                placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟ (مثال: gym tomorrow 6pm)" else "What would you like to do?") },
+                                                placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟ (مثال: gym tomorrow 6pm #work)" else "What would you like to do?") },
                                                 singleLine = true,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 FilterChip(
                                                     selected = quickDateIso == todayIso,
                                                     onClick = { quickDateIso = if (quickDateIso == todayIso) tomorrowIso else todayIso },
-                                                    label = { Text(if (quickDateIso == todayIso) "Today" else "Tomorrow", fontSize = 11.sp) }
+                                                    label = {
+                                                        Text(
+                                                            TaktDates.friendlyDateLabel(quickDateIso, isAr, state.settings.countdownMode),
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
                                                 )
-                                                IconButton(onClick = {
+                                                IconButton(modifier = Modifier.size(34.dp), onClick = {
                                                     val vals = TaskPriority.values()
                                                     quickPriority = vals[(quickPriority.ordinal + 1) % vals.size]
-                                                }) { Icon(Icons.Default.Flag, null, tint = priorityColor(quickPriority)) }
-                                                IconButton(onClick = {
-                                                    val draft = TaskItem(title = quickTitle, description = quickDesc, dueDateIso = quickDateIso, priority = quickPriority, quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority))
+                                                }) { Icon(Icons.Default.Flag, null, tint = priorityColor(quickPriority), modifier = Modifier.size(18.dp)) }
+                                                Box {
+                                                    IconButton(modifier = Modifier.size(34.dp), onClick = { showQuickTagMenu = true }) {
+                                                        Icon(Icons.Default.Tag, null, tint = if (quickTag.isNotBlank()) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                                    }
+                                                    DropdownMenu(expanded = showQuickTagMenu, onDismissRequest = { showQuickTagMenu = false }) {
+                                                        DropdownMenuItem(text = { Text("No Tag") }, onClick = { quickTag = ""; showQuickTagMenu = false })
+                                                        state.tags.forEach { tg ->
+                                                            DropdownMenuItem(text = { Text("#$tg") }, onClick = { quickTag = tg; showQuickTagMenu = false })
+                                                        }
+                                                    }
+                                                }
+                                                Box {
+                                                    TextButton(onClick = { showQuickListMenu = true }) {
+                                                        Text(quickListName, fontSize = 11.sp, color = TaktPurpleGlow)
+                                                    }
+                                                    DropdownMenu(expanded = showQuickListMenu, onDismissRequest = { showQuickListMenu = false }) {
+                                                        (listOf("Inbox") + state.lists).distinct().forEach { ln ->
+                                                            DropdownMenuItem(text = { Text(ln) }, onClick = { quickListName = ln; showQuickListMenu = false })
+                                                        }
+                                                    }
+                                                }
+                                                IconButton(modifier = Modifier.size(34.dp), onClick = {
+                                                    val draft = TaskItem(title = quickTitle, description = quickDesc, listName = quickListName, dueDateIso = quickDateIso, priority = quickPriority, quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority), tags = if (quickTag.isNotBlank()) listOf(quickTag) else emptyList())
                                                     showQuickAddBar = false
                                                     editorTask = draft to true
-                                                }) { Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor") }
+                                                }) { Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor", modifier = Modifier.size(17.dp)) }
                                                 Spacer(Modifier.weight(1f))
                                                 IconButton(onClick = {
                                                     if (quickTitle.isNotBlank()) {
                                                         val parsed = TaktQuickParse.parse(quickTitle)
-                                                        val newTags = if (parsed.tag != null) listOf(parsed.tag) else emptyList()
+                                                        val finalTags = listOfNotNull(parsed.tag, quickTag.ifBlank { null }).distinct()
                                                         val item = TaskItem(
                                                             title = parsed.cleanTitle.ifBlank { quickTitle.trim() },
                                                             description = quickDesc.trim(),
-                                                            listName = activeListFilter ?: "Inbox",
+                                                            listName = activeListFilter ?: quickListName,
                                                             dueDateIso = parsed.dueDateIso ?: quickDateIso,
                                                             isAllDay = parsed.startMinutes == null,
                                                             startMinutes = parsed.startMinutes,
                                                             priority = quickPriority,
                                                             quadrant = TaktPrioritySync.priorityToQuadrant(quickPriority),
-                                                            tags = newTags
+                                                            tags = finalTags
                                                         )
-                                                        val mergedTags = (state.tags + newTags).distinct()
+                                                        val mergedTags = (state.tags + finalTags).distinct()
                                                         persist(state.copy(tasks = state.tasks + item, tags = mergedTags))
                                                         quickTitle = ""; quickDesc = ""; quickTag = ""
                                                         showQuickAddBar = false
@@ -829,6 +976,36 @@ fun TaktApp(
                     }) { Text(if (isAr) "إضافة" else "Add") }
                 },
                 dismissButton = { TextButton(onClick = { showAddListDialog = false }) { Text(if (isAr) "إلغاء" else "Cancel") } }
+            )
+        }
+
+        if (showViewDialog) {
+            AlertDialog(
+                onDismissRequest = { showViewDialog = false },
+                title = { Text(if (isAr) "خيارات العرض" else "View Options", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) "إظهار التفاصيل" else "Show Details", modifier = Modifier.weight(1f))
+                            Switch(checked = showDetails, onCheckedChange = { showDetails = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) "إظهار المكتملة" else "Show Completed", modifier = Modifier.weight(1f))
+                            Switch(checked = showCompleted, onCheckedChange = { showCompleted = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) "تجميع حسب الأولوية" else "Group by Priority", modifier = Modifier.weight(1f))
+                            Switch(checked = groupByPriority, onCheckedChange = { groupByPriority = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) "ترتيب حسب الأولوية" else "Sort by Priority", modifier = Modifier.weight(1f))
+                            Switch(checked = sortByPriority, onCheckedChange = { sortByPriority = it })
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showViewDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = TaktPurple)) { Text(if (isAr) "تم" else "Done") }
+                }
             )
         }
 

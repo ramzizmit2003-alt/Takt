@@ -8,13 +8,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
 import com.nexohub.takt.MainActivity
 import com.nexohub.takt.R
 import com.nexohub.takt.data.TaktRepository
-import java.util.Locale
 
 class TaktFocusWidgetProvider : AppWidgetProvider() {
 
@@ -28,39 +28,45 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
         val repo = TaktRepository(context)
         val state = repo.loadState()
         val totalSec = state.settings.pomoDurationMinutes.coerceAtLeast(1) * 60
-        val now = System.currentTimeMillis()
+        val nowWall = System.currentTimeMillis()
+        val nowBoot = SystemClock.elapsedRealtime()
 
         when (intent.action) {
             ACTION_START -> {
                 val active = prefs.getBoolean(KEY_ACTIVE, false)
                 val remSec = if (active) prefs.getInt(KEY_REMAINING_SEC, totalSec).coerceAtLeast(1) else totalSec
-                val endEpoch = now + remSec * 1000L
+                val endWall = nowWall + remSec * 1000L
+                val endBoot = nowBoot + remSec * 1000L
                 prefs.edit()
                     .putBoolean(KEY_ACTIVE, true)
                     .putBoolean(KEY_RUNNING, true)
                     .putInt(KEY_REMAINING_SEC, remSec)
-                    .putLong(KEY_END_EPOCH, endEpoch)
+                    .putLong(KEY_END_EPOCH, endWall)
+                    .putLong(KEY_END_REALTIME, endBoot)
                     .apply()
-                scheduleTick(context)
+                scheduleFinishAlarm(context, endWall)
                 refreshAllFocus(context)
             }
             ACTION_PAUSE -> {
                 val running = prefs.getBoolean(KEY_RUNNING, false)
                 if (running) {
-                    val endEpoch = prefs.getLong(KEY_END_EPOCH, now)
-                    val remSec = ((endEpoch - now) / 1000L).toInt().coerceAtLeast(0)
-                    cancelTick(context)
+                    val endBoot = prefs.getLong(KEY_END_REALTIME, nowBoot)
+                    val remSec = ((endBoot - nowBoot) / 1000L).toInt().coerceAtLeast(0)
+                    cancelFinishAlarm(context)
                     prefs.edit()
                         .putBoolean(KEY_RUNNING, false)
                         .putInt(KEY_REMAINING_SEC, remSec)
                         .apply()
                 } else {
                     val remSec = prefs.getInt(KEY_REMAINING_SEC, totalSec).coerceAtLeast(1)
+                    val endWall = nowWall + remSec * 1000L
+                    val endBoot = nowBoot + remSec * 1000L
                     prefs.edit()
                         .putBoolean(KEY_RUNNING, true)
-                        .putLong(KEY_END_EPOCH, now + remSec * 1000L)
+                        .putLong(KEY_END_EPOCH, endWall)
+                        .putLong(KEY_END_REALTIME, endBoot)
                         .apply()
-                    scheduleTick(context)
+                    scheduleFinishAlarm(context, endWall)
                 }
                 refreshAllFocus(context)
             }
@@ -68,7 +74,7 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
                 val active = prefs.getBoolean(KEY_ACTIVE, false)
                 val running = prefs.getBoolean(KEY_RUNNING, false)
                 val remSec = if (running) {
-                    ((prefs.getLong(KEY_END_EPOCH, now) - now) / 1000L).toInt().coerceAtLeast(0)
+                    ((prefs.getLong(KEY_END_REALTIME, nowBoot) - nowBoot) / 1000L).toInt().coerceAtLeast(0)
                 } else {
                     prefs.getInt(KEY_REMAINING_SEC, totalSec)
                 }
@@ -78,34 +84,30 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
                         repo.saveState(state.copy(focusMinutesToday = state.focusMinutesToday + elapsedMin))
                     }
                 }
-                cancelTick(context)
+                cancelFinishAlarm(context)
                 prefs.edit()
                     .putBoolean(KEY_ACTIVE, false)
                     .putBoolean(KEY_RUNNING, false)
                     .putInt(KEY_REMAINING_SEC, totalSec)
                     .putLong(KEY_END_EPOCH, 0L)
+                    .putLong(KEY_END_REALTIME, 0L)
                     .apply()
                 refreshAllFocus(context)
             }
             ACTION_TICK -> {
+                // Fired once when the Pomodoro session completes
                 if (!prefs.getBoolean(KEY_RUNNING, false)) return
-                val endEpoch = prefs.getLong(KEY_END_EPOCH, now)
-                val remSec = ((endEpoch - now) / 1000L).toInt()
-                if (remSec <= 0) {
-                    cancelTick(context)
-                    val doneMin = state.settings.pomoDurationMinutes.coerceAtLeast(1)
-                    repo.saveState(state.copy(focusMinutesToday = state.focusMinutesToday + doneMin))
-                    prefs.edit()
-                        .putBoolean(KEY_ACTIVE, false)
-                        .putBoolean(KEY_RUNNING, false)
-                        .putInt(KEY_REMAINING_SEC, totalSec)
-                        .putLong(KEY_END_EPOCH, 0L)
-                        .apply()
-                    Toast.makeText(context, "Focus session completed!", Toast.LENGTH_SHORT).show()
-                } else {
-                    prefs.edit().putInt(KEY_REMAINING_SEC, remSec).apply()
-                    scheduleTick(context)
-                }
+                cancelFinishAlarm(context)
+                val doneMin = state.settings.pomoDurationMinutes.coerceAtLeast(1)
+                repo.saveState(state.copy(focusMinutesToday = state.focusMinutesToday + doneMin))
+                prefs.edit()
+                    .putBoolean(KEY_ACTIVE, false)
+                    .putBoolean(KEY_RUNNING, false)
+                    .putInt(KEY_REMAINING_SEC, totalSec)
+                    .putLong(KEY_END_EPOCH, 0L)
+                    .putLong(KEY_END_REALTIME, 0L)
+                    .apply()
+                Toast.makeText(context, "Focus session completed!", Toast.LENGTH_SHORT).show()
                 refreshAllFocus(context)
             }
         }
@@ -121,27 +123,28 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
         private const val KEY_RUNNING = "focus_w_running"
         private const val KEY_REMAINING_SEC = "focus_w_rem_sec"
         private const val KEY_END_EPOCH = "focus_w_end_epoch"
-        private const val TICK_REQ_CODE = 9901
+        private const val KEY_END_REALTIME = "focus_w_end_realtime"
+        private const val FINISH_REQ_CODE = 9901
 
-        private fun tickPendingIntent(context: Context): PendingIntent {
+        private fun finishPendingIntent(context: Context): PendingIntent {
             val intent = Intent(context, TaktFocusWidgetProvider::class.java).apply { action = ACTION_TICK }
             return PendingIntent.getBroadcast(
-                context, TICK_REQ_CODE, intent,
+                context, FINISH_REQ_CODE, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
 
-        private fun scheduleTick(context: Context) {
+        private fun scheduleFinishAlarm(context: Context, endWallMs: Long) {
             runCatching {
                 val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                am.set(AlarmManager.RTC, System.currentTimeMillis() + 1000L, tickPendingIntent(context))
+                am.set(AlarmManager.RTC_WAKEUP, endWallMs, finishPendingIntent(context))
             }
         }
 
-        private fun cancelTick(context: Context) {
+        private fun cancelFinishAlarm(context: Context) {
             runCatching {
                 val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                am.cancel(tickPendingIntent(context))
+                am.cancel(finishPendingIntent(context))
             }
         }
 
@@ -151,13 +154,6 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
                 val ids = mgr.getAppWidgetIds(ComponentName(context, TaktFocusWidgetProvider::class.java))
                 ids.forEach { updateWidget(context, mgr, it) }
             }
-        }
-
-        private fun formatTimer(sec: Int): String {
-            val safe = sec.coerceAtLeast(0)
-            val m = safe / 60
-            val s = safe % 60
-            return String.format(Locale.US, "%02d:%02d", m, s)
         }
 
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
@@ -176,12 +172,6 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
                 val active = prefs.getBoolean(KEY_ACTIVE, false)
                 val running = prefs.getBoolean(KEY_RUNNING, false)
                 val totalSec = state.settings.pomoDurationMinutes.coerceAtLeast(1) * 60
-                val remSec = if (running) {
-                    ((prefs.getLong(KEY_END_EPOCH, System.currentTimeMillis()) - System.currentTimeMillis()) / 1000L)
-                        .toInt().coerceAtLeast(0)
-                } else {
-                    prefs.getInt(KEY_REMAINING_SEC, totalSec)
-                }
 
                 if (!active) {
                     views.setViewVisibility(R.id.focus_idle_group, View.VISIBLE)
@@ -208,9 +198,21 @@ class TaktFocusWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.focus_idle_group, View.GONE)
                     views.setViewVisibility(R.id.focus_running_group, View.VISIBLE)
                     views.setTextViewText(R.id.focus_widget_status, if (running) "Focusing" else "Paused")
-                    views.setTextViewText(R.id.focus_widget_timer, formatTimer(remSec))
                     views.setTextColor(R.id.focus_widget_timer, textColor)
                     views.setTextViewText(R.id.focus_widget_pause, if (running) "||" else "▶")
+
+                    val nowBoot = SystemClock.elapsedRealtime()
+                    val baseRealtime = if (running) {
+                        val storedEndBoot = prefs.getLong(KEY_END_REALTIME, 0L)
+                        if (storedEndBoot > nowBoot) {
+                            storedEndBoot
+                        } else {
+                            nowBoot + prefs.getInt(KEY_REMAINING_SEC, totalSec).coerceAtLeast(1) * 1000L
+                        }
+                    } else {
+                        nowBoot + prefs.getInt(KEY_REMAINING_SEC, totalSec).coerceAtLeast(0) * 1000L
+                    }
+                    views.setChronometer(R.id.focus_widget_timer, baseRealtime, null, running)
 
                     val pausePi = PendingIntent.getBroadcast(
                         context, widgetId * 100 + 32,
