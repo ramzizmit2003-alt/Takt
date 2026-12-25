@@ -37,6 +37,11 @@ class TaktWidgetProvider : AppWidgetProvider() {
         val repo = TaktRepository(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         when (intent.action) {
+            ACTION_GO_TODAY -> if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                repo.setWidgetWeekOffset(widgetId, 0)
+                prefs.edit().putString("w_sel_day_$widgetId", TaktDates.todayIso()).apply()
+                updateWidget(context, AppWidgetManager.getInstance(context), widgetId)
+            }
             ACTION_PREV_WEEK -> if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 val nextOffset = repo.getWidgetWeekOffset(widgetId) - 1
                 repo.setWidgetWeekOffset(widgetId, nextOffset)
@@ -86,6 +91,7 @@ class TaktWidgetProvider : AppWidgetProvider() {
         const val EXTRA_QUICK_ADD = "com.nexohub.takt.EXTRA_QUICK_ADD"
         const val EXTRA_OPEN_TAB = "com.nexohub.takt.EXTRA_OPEN_TAB"
         const val EXTRA_DEFAULT_DATE = "com.nexohub.takt.EXTRA_DEFAULT_DATE"
+        const val ACTION_GO_TODAY = "com.nexohub.takt.WIDGET_GO_TODAY"
         const val ACTION_PREV_WEEK = "com.nexohub.takt.WIDGET_PREV_WEEK"
         const val ACTION_NEXT_WEEK = "com.nexohub.takt.WIDGET_NEXT_WEEK"
         const val ACTION_SELECT_DAY = "com.nexohub.takt.WIDGET_SELECT_DAY"
@@ -135,13 +141,16 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 val subColor = if (isLight) Color.rgb(91, 76, 134) else Color.rgb(196, 181, 253)
                 val overdueColor = Color.rgb(239, 68, 68)
 
+                val todayIso = TaktDates.todayIso()
+                val todayNum = TaktDates.dayNumber(todayIso).toString()
+                views.setTextViewText(R.id.widget_today_btn, todayNum)
+
                 val pct = TaktDates.todayCompletionPercent(state.tasks)
                 views.setTextViewText(R.id.widget_month, TaktDates.monthShortLabel(offsetWeeks, firstDay))
                 views.setTextColor(R.id.widget_month, textColor)
                 views.setTextViewText(R.id.widget_pct, "$pct%")
                 views.setProgressBar(R.id.widget_progress, 100, pct, false)
 
-                val todayIso = TaktDates.todayIso()
                 val weekDays = TaktDates.weekDaysIso(offsetWeeks, firstDay)
                 val savedSel = prefs.getString("w_sel_day_$widgetId", null)
                 val selectedIso = when {
@@ -202,9 +211,19 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 val rowTextIds = intArrayOf(R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3)
                 val rowTimeIds = intArrayOf(R.id.widget_task_time_1, R.id.widget_task_time_2, R.id.widget_task_time_3)
 
+                val addPi = PendingIntent.getActivity(
+                    context, widgetId * 100 + 4,
+                    Intent(context, QuickAddOverlayActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        putExtra(EXTRA_DEFAULT_DATE, selectedIso)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
                 if (dayTasks.isEmpty()) {
                     views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
                     views.setTextColor(R.id.widget_empty, subColor)
+                    views.setOnClickPendingIntent(R.id.widget_empty, addPi)
                     for (cid in rowContainerIds) views.setViewVisibility(cid, View.GONE)
                 } else {
                     views.setViewVisibility(R.id.widget_empty, View.GONE)
@@ -245,6 +264,17 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     }
                 }
 
+                // Back to Today button
+                val todayPi = PendingIntent.getBroadcast(
+                    context, widgetId * 100 + 6,
+                    Intent(context, TaktWidgetProvider::class.java).apply {
+                        action = ACTION_GO_TODAY
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.widget_today_btn, todayPi)
+
                 // Prev/Next week arrows
                 val prevPi = PendingIntent.getBroadcast(
                     context, widgetId * 100 + 1,
@@ -277,14 +307,6 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     Intent(context, WidgetConfigActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                         putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                    },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val addPi = PendingIntent.getActivity(
-                    context, widgetId * 100 + 4,
-                    Intent(context, QuickAddOverlayActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                        putExtra(EXTRA_DEFAULT_DATE, selectedIso)
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )

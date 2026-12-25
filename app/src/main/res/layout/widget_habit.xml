@@ -17,7 +17,7 @@
         android:layout_height="match_parent"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -50,10 +50,10 @@
         <!-- High-DPI Canvas circular progress arc (static vector shown in picker preview) -->
         <ImageView
             android:id="@+id/habit_widget_ring"
-            android:layout_width="68dp"
-            android:layout_height="68dp"
-            android:layout_marginTop="6dp"
-            android:layout_marginBottom="6dp"
+            android:layout_width="78dp"
+            android:layout_height="78dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter"
             android:src="@drawable/widget_habit_preview_ring" />
@@ -65,96 +65,13 @@
             android:gravity="center"
             android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/habit_day_0"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="S"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_1"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="M"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_2"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="T"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_3"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="W"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_4"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="T"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_5"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="F"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/habit_day_6"
-                android:layout_width="0dp"
-                android:layout_height="20dp"
-                android:layout_marginStart="1dp"
-                android:layout_marginEnd="1dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="S"
-                android:textColor="#C4B5FD"
-                android:textSize="10sp"
-                android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_0" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="S" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_1" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="M" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_2" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="T" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_3" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="W" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_4" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="T" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_5" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="F" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
+            <TextView android:id="@+id/habit_day_6" android:layout_width="0dp" android:layout_height="20dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp" android:layout_weight="1" android:gravity="center" android:text="S" android:textColor="#C4B5FD" android:textSize="10sp" android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
