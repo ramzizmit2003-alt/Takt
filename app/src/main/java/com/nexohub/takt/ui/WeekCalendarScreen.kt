@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,6 +78,7 @@ fun WeekCalendarScreen(
     var selectedListFilters by remember { mutableStateOf(setOf<String>()) } // empty = All
     var showCompletedInCal by remember { mutableStateOf(false) }
     var actionTask by remember { mutableStateOf<TaskItem?>(null) }
+    var arrangeScheduleTask by remember { mutableStateOf<TaskItem?>(null) }
     var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
     var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
     var monthOffset by remember { mutableIntStateOf(0) }
@@ -322,11 +324,14 @@ fun WeekCalendarScreen(
                 }
             } else if (viewMode == "LIST") {
                 // --- AGENDA LIST VIEW ---
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    weekDays.forEach { iso ->
+                    val safeDays = weekDays.ifEmpty { listOf(todayIso) }
+                    safeDays.forEach { iso ->
                         val dayTasks = filteredTasks.filter { it.dueDateIso == iso }.sortedBy { it.startMinutes ?: 9999 }
                         if (dayTasks.isNotEmpty() || iso == todayIso) {
                             item(key = "hdr_$iso") {
@@ -338,7 +343,7 @@ fun WeekCalendarScreen(
                                     modifier = Modifier.padding(top = 8.dp)
                                 )
                             }
-                            items(dayTasks, key = { it.id }) { t ->
+                            items(dayTasks, key = { "li_${iso}_${it.id}" }) { t ->
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface,
@@ -367,6 +372,7 @@ fun WeekCalendarScreen(
                             }
                         }
                     }
+                }
                 }
             } else {
                 // --- WEEK / 3 DAY / DAY TIMELINE VIEW (with horizontal swipe) ---
@@ -503,7 +509,6 @@ fun WeekCalendarScreen(
                                                 .weight(1f)
                                                 .height(hourHeight)
                                                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                                                .clickable { onCreateTaskAt(iso, h * 60) }
                                         )
                                     }
                                 }
@@ -524,6 +529,14 @@ fun WeekCalendarScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(hourHeight * 24)
+                                            .pointerInput(iso, hourHeightPx) {
+                                                detectTapGestures(
+                                                    onTap = { offset ->
+                                                        val h = ((offset.y / hourHeightPx).toInt()).coerceIn(0, 23)
+                                                        onCreateTaskAt(iso, h * 60)
+                                                    }
+                                                )
+                                            }
                                             .pointerInput(iso, hourHeightPx) {
                                                 detectDragGesturesAfterLongPress(
                                                     onDragStart = { offset ->
@@ -722,7 +735,7 @@ fun WeekCalendarScreen(
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(calPriorityColor(t.priority))
                                                 .clickable {
-                                                    onUpdateTask(t.copy(dueDateIso = selectedDayIso, isAllDay = false, startMinutes = t.startMinutes ?: 9 * 60))
+                                                    arrangeScheduleTask = t
                                                     showArrangeDrawer = false
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 7.dp)
@@ -751,7 +764,7 @@ fun WeekCalendarScreen(
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .background(calPriorityColor(t.priority))
                                                 .clickable {
-                                                    onUpdateTask(t.copy(dueDateIso = selectedDayIso, isAllDay = false, startMinutes = t.startMinutes ?: 9 * 60))
+                                                    arrangeScheduleTask = t
                                                     showArrangeDrawer = false
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 7.dp)
@@ -888,6 +901,57 @@ fun WeekCalendarScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showFilterListsDialog = false }) { Text("CANCEL") }
+            }
+        )
+    }
+
+    // --- Quick Schedule Slot Picker (from Arrange Tasks) ---
+    if (arrangeScheduleTask != null) {
+        val t = arrangeScheduleTask!!
+        var pickedDay by remember(t.id) { mutableStateOf(selectedDayIso) }
+        var pickedHour by remember(t.id) { mutableIntStateOf(((t.startMinutes ?: (9 * 60)) / 60).coerceIn(0, 23)) }
+        AlertDialog(
+            onDismissRequest = { arrangeScheduleTask = null },
+            title = { Text("Schedule: ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        weekDays.forEach { dIso ->
+                            val sel = pickedDay == dIso
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) TaktPurple else Color.Transparent)
+                                    .clickable { pickedDay = dIso }
+                                    .padding(horizontal = 5.dp, vertical = 4.dp)
+                            ) {
+                                Text(TaktDates.shortDayName(dIso).take(1), fontSize = 10.sp, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(TaktDates.dayNumber(dIso).toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                    Text("Start Hour", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        IconButton(onClick = { pickedHour = (pickedHour + 23) % 24 }) { Icon(Icons.Default.Remove, null) }
+                        Text(formatCompactTime(pickedHour * 60, is24h), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
+                        IconButton(onClick = { pickedHour = (pickedHour + 1) % 24 }) { Icon(Icons.Default.Add, null) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onUpdateTask(t.copy(dueDateIso = pickedDay, isAllDay = false, startMinutes = pickedHour * 60))
+                    arrangeScheduleTask = null
+                }) { Text("SCHEDULE", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { arrangeScheduleTask = null }) { Text("CANCEL") }
             }
         )
     }

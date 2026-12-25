@@ -65,6 +65,7 @@ fun TaskEditorSheet(
     var showListMenu by remember { mutableStateOf(false) }
     var showFlagMenu by remember { mutableStateOf(false) }
     var showDateSheet by remember { mutableStateOf(false) }
+    var showQuickTimeDialog by remember { mutableStateOf(false) }
     var showTagBar by remember { mutableStateOf(false) }
     var showRichBar by remember { mutableStateOf(false) }
     var tagInput by remember { mutableStateOf("") }
@@ -576,6 +577,27 @@ fun TaskEditorSheet(
                 }
             }
         }
+    }
+
+    if (showQuickTimeDialog) {
+        InteractiveTimelineDialog(
+            dateIso = task.dueDateIso.ifBlank { TaktDates.todayIso() },
+            initialStartMin = task.startMinutes ?: 9 * 60,
+            initialDurationMin = task.durationMinutes.coerceIn(15, 720),
+            is24h = is24h,
+            onConfirm = { s, d ->
+                updateTask(
+                    task.copy(
+                        dueDateIso = task.dueDateIso.ifBlank { TaktDates.todayIso() },
+                        isAllDay = false,
+                        startMinutes = s,
+                        durationMinutes = d
+                    )
+                )
+                showQuickTimeDialog = false
+            },
+            onDismiss = { showQuickTimeDialog = false }
+        )
     }
 
     if (showDateSheet) {

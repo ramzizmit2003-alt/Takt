@@ -177,6 +177,7 @@ fun TaktApp(
     TaktTheme(state.settings.themeMode) {
         ModalNavigationDrawer(
             drawerState = drawerState,
+            gesturesEnabled = (currentTab == AppTab.TASKS || drawerState.isOpen),
             drawerContent = {
                 ModalDrawerSheet(modifier = Modifier.width(290.dp)) {
                     Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
