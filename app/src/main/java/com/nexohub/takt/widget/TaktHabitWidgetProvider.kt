@@ -5,7 +5,12 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.widget.RemoteViews
 import com.nexohub.takt.R
 import com.nexohub.takt.data.TaktDates
@@ -41,6 +46,50 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE_HABIT = "com.nexohub.takt.WIDGET_TOGGLE_HABIT"
         const val EXTRA_HABIT_ID = "habit_id"
 
+        private fun renderProgressRing(
+            progressFraction: Float,
+            centerText: String,
+            accentHex: String,
+            isLight: Boolean
+        ): Bitmap {
+            val size = 216
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val stroke = 20f
+            val pad = stroke / 2f + 6f
+            val rect = RectF(pad, pad, size - pad, size - pad)
+
+            val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                strokeCap = Paint.Cap.ROUND
+                color = if (isLight) Color.argb(40, 124, 58, 237) else Color.argb(55, 167, 139, 250)
+            }
+            canvas.drawArc(rect, 0f, 360f, false, trackPaint)
+
+            val accentColor = runCatching { Color.parseColor(accentHex) }.getOrDefault(Color.rgb(124, 58, 237))
+            val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                strokeCap = Paint.Cap.ROUND
+                color = accentColor
+            }
+            val sweep = (progressFraction.coerceIn(0f, 1f)) * 360f
+            if (sweep > 0f) {
+                canvas.drawArc(rect, -90f, sweep, false, arcPaint)
+            }
+
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isLight) Color.rgb(17, 13, 29) else Color.rgb(250, 248, 255)
+                textSize = 68f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val textY = size / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+            canvas.drawText(centerText, size / 2f, textY, textPaint)
+            return bmp
+        }
+
         fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             runCatching {
                 val repo = TaktRepository(context)
@@ -52,36 +101,56 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
                 val isLight = theme == "Light"
 
                 val views = RemoteViews(context.packageName, R.layout.widget_habit)
-                TaktWidgetProvider.applyOpacityBg(views, R.id.habit_widget_root, theme, opacity)
+                TaktWidgetProvider.applyOpacityBg(views, R.id.habit_widget_bg_img, theme, opacity)
                 val textColor = if (isLight) Color.rgb(17, 13, 29) else Color.rgb(250, 248, 255)
                 val subColor = if (isLight) Color.rgb(91, 76, 134) else Color.rgb(196, 181, 253)
 
+                val dayIds = intArrayOf(
+                    R.id.habit_day_0, R.id.habit_day_1, R.id.habit_day_2,
+                    R.id.habit_day_3, R.id.habit_day_4, R.id.habit_day_5, R.id.habit_day_6
+                )
+                val week = TaktDates.weekDaysIso(0, state.settings.startDayOfWeek)
+
                 if (habit == null) {
-                    views.setTextViewText(R.id.habit_widget_icon, "✨")
                     views.setTextViewText(R.id.habit_widget_name, "No habits")
                     views.setTextColor(R.id.habit_widget_name, textColor)
-                    views.setTextViewText(R.id.habit_widget_streak, "Tap to add")
-                    views.setProgressBar(R.id.habit_widget_progress, 7, 0, false)
-                    views.setTextViewText(R.id.habit_widget_days, "S  M  T  W  T  F  S")
+                    views.setTextViewText(R.id.habit_widget_streak, "0/7")
+                    views.setImageViewBitmap(
+                        R.id.habit_widget_ring,
+                        renderProgressRing(0f, "✨", "#7C3AED", isLight)
+                    )
+                    for (i in 0 until 7) {
+                        val lbl = week.getOrNull(i)?.let { TaktDates.shortDayName(it).take(1) } ?: "S"
+                        views.setTextViewText(dayIds[i], lbl)
+                        views.setInt(dayIds[i], "setBackgroundResource", R.drawable.widget_habit_dot_empty)
+                        views.setTextColor(dayIds[i], subColor)
+                    }
                 } else {
                     val iconDisplay = habit.monogramLetter.ifBlank { habit.icon }
                     val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
-                    val week = TaktDates.weekDaysIso(0, state.settings.startDayOfWeek)
                     val doneCount = week.count { it in habit.completedDates }
-                    val dots = week.joinToString("  ") { iso ->
-                        when {
-                            iso in habit.completedDates -> "●"
-                            iso in habit.skippedDates -> "–"
-                            else -> "○"
-                        }
-                    }
-                    views.setTextViewText(R.id.habit_widget_icon, iconDisplay)
+
                     views.setTextViewText(R.id.habit_widget_name, habit.name)
                     views.setTextColor(R.id.habit_widget_name, textColor)
-                    views.setTextViewText(R.id.habit_widget_streak, "$streak streak")
-                    views.setProgressBar(R.id.habit_widget_progress, 7, doneCount, false)
-                    views.setTextViewText(R.id.habit_widget_days, dots)
-                    views.setTextColor(R.id.habit_widget_days, subColor)
+                    views.setTextViewText(R.id.habit_widget_streak, "${streak}🔥")
+                    views.setImageViewBitmap(
+                        R.id.habit_widget_ring,
+                        renderProgressRing(doneCount / 7f, iconDisplay, habit.monogramColorHex, isLight)
+                    )
+
+                    for (i in 0 until 7) {
+                        val iso = week.getOrNull(i) ?: continue
+                        val lbl = TaktDates.shortDayName(iso).take(1)
+                        val done = iso in habit.completedDates
+                        views.setTextViewText(dayIds[i], lbl)
+                        if (done) {
+                            views.setInt(dayIds[i], "setBackgroundResource", R.drawable.widget_habit_dot_done)
+                            views.setTextColor(dayIds[i], Color.WHITE)
+                        } else {
+                            views.setInt(dayIds[i], "setBackgroundResource", R.drawable.widget_habit_dot_empty)
+                            views.setTextColor(dayIds[i], subColor)
+                        }
+                    }
 
                     val pi = PendingIntent.getBroadcast(
                         context, widgetId * 100 + 20,

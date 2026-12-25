@@ -26,6 +26,14 @@
         </activity>
 
         <activity
+            android:name=".widget.QuickAddOverlayActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Takt.Overlay"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
             android:name=".widget.WidgetConfigActivity"
             android:exported="true"
             android:theme="@style/Theme.Takt">
@@ -42,7 +50,9 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.nexohub.takt.WIDGET_PREV_WEEK" />
                 <action android:name="com.nexohub.takt.WIDGET_NEXT_WEEK" />
+                <action android:name="com.nexohub.takt.WIDGET_SELECT_DAY" />
                 <action android:name="com.nexohub.takt.WIDGET_TOGGLE_TASK" />
+                <action android:name="com.nexohub.takt.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -68,6 +78,10 @@
             android:label="@string/widget_focus_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.nexohub.takt.FOCUS_START" />
+                <action android:name="com.nexohub.takt.FOCUS_PAUSE" />
+                <action android:name="com.nexohub.takt.FOCUS_STOP" />
+                <action android:name="com.nexohub.takt.FOCUS_TICK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

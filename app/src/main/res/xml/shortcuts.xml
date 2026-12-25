@@ -8,7 +8,7 @@
         <intent
             android:action="com.nexohub.takt.ACTION_QUICK_ADD"
             android:targetPackage="com.nexohub.takt"
-            android:targetClass="com.nexohub.takt.MainActivity" />
+            android:targetClass="com.nexohub.takt.widget.QuickAddOverlayActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="today"
