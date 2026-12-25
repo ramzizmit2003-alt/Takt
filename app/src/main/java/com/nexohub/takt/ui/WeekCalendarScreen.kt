@@ -9,7 +9,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,7 +34,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -173,7 +181,8 @@ fun WeekCalendarScreen(
     var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
     var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
 
-    val hourHeight = 56.dp
+    var hourHeightDp by remember { mutableFloatStateOf(56f) }
+    val hourHeight = hourHeightDp.dp
     val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
     val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
     val timeAxisWidth = 48.dp
@@ -788,6 +797,22 @@ fun WeekCalendarScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                val zoom = event.calculateZoom()
+                                                if (zoom != 1f && zoom.isFinite()) {
+                                                    hourHeightDp = (hourHeightDp * zoom).coerceIn(32f, 120f)
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            }
+                                            if (pressed.isEmpty()) break
+                                        }
+                                    }
+                                }
                                 .then(swipeModifier)
                                 .verticalScroll(scrollState)
                         ) {
@@ -936,11 +961,17 @@ fun WeekCalendarScreen(
                                                 ) {
                                                     Column {
                                                         Text(
-                                                            if (isAr) "إضافة مهمة" else "Add a task",
+                                                            if (visibleDays.size >= 5) {
+                                                                if (isAr) "إضافة" else "+ Task"
+                                                            } else {
+                                                                if (isAr) "إضافة مهمة" else "Add a task"
+                                                            },
                                                             color = Color.White,
-                                                            fontSize = 10.sp,
+                                                            fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            maxLines = 1
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                         Text(
                                                             "${formatCompactTime(s, is24h)} - ${formatCompactTime(s + dur, is24h)}",
@@ -1295,20 +1326,32 @@ fun WeekCalendarScreen(
             }
         }
 
-        // --- Compact Bottom Quick-Add Bar (after tapping/dragging empty slot or FAB) ---
+        // --- Compact Bottom Quick-Add Bar (TickTick-style, auto-focus, imePadding, List & Priority) ---
         if (quickAddDraft != null) {
             val draft = quickAddDraft!!
+            val focusRequester = remember(draft) { FocusRequester() }
+            val keyboardController = LocalSoftwareKeyboardController.current
             var qaTitle by remember(draft) { mutableStateOf("") }
             var qaDesc by remember(draft) { mutableStateOf("") }
             var qaPriority by remember(draft) { mutableStateOf(TaskPriority.NONE) }
             var qaList by remember(draft) { mutableStateOf("Inbox") }
             var showPriMenu by remember { mutableStateOf(false) }
+            var showListMenu by remember { mutableStateOf(false) }
+
+            LaunchedEffect(draft) {
+                delay(80)
+                runCatching { focusRequester.requestFocus() }
+                keyboardController?.show()
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.35f))
-                    .clickable { quickAddDraft = null }
+                    .clickable {
+                        keyboardController?.hide()
+                        quickAddDraft = null
+                    }
             )
             Surface(
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
@@ -1317,27 +1360,57 @@ fun WeekCalendarScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .clickable(enabled = false) {}
+                    .imePadding()
+                    .pointerInput(Unit) { }
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = qaTitle,
-                        onValueChange = { qaTitle = it },
-                        placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = qaDesc,
-                        onValueChange = { qaDesc = it },
-                        placeholder = { Text(if (isAr) "وصف (اختياري)" else "Description") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        if (qaTitle.isEmpty()) {
+                            Text(
+                                if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                fontSize = 16.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = qaTitle,
+                            onValueChange = { qaTitle = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(TaktPurpleGlow),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        if (qaDesc.isEmpty()) {
+                            Text(
+                                if (isAr) "وصف (اختياري)" else "Description",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                fontSize = 13.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = qaDesc,
+                            onValueChange = { qaDesc = it },
+                            maxLines = 2,
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            ),
+                            cursorBrush = SolidColor(TaktPurpleGlow),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
                             color = TaktPurple.copy(alpha = 0.18f),
@@ -1353,6 +1426,7 @@ fun WeekCalendarScreen(
                                     startMinutes = draft.startMin,
                                     durationMinutes = draft.durationMin
                                 )
+                                keyboardController?.hide()
                                 quickAddDraft = null
                                 onEditTask(t)
                             }
@@ -1362,6 +1436,7 @@ fun WeekCalendarScreen(
                                 color = TaktPurpleGlow,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
@@ -1375,8 +1450,19 @@ fun WeekCalendarScreen(
                                 }
                             }
                         }
+                        Box {
+                            IconButton(onClick = { showListMenu = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Inbox, contentDescription = "List", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }) {
+                                allLists.forEach { ln ->
+                                    DropdownMenuItem(text = { Text(ln) }, onClick = { qaList = ln; showListMenu = false })
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = {
+                                keyboardController?.hide()
                                 if (onCreateTaskWithRange != null) onCreateTaskWithRange(draft.dateIso, draft.startMin, draft.durationMin)
                                 else onCreateTaskAt(draft.dateIso, draft.startMin)
                                 quickAddDraft = null
@@ -1403,11 +1489,12 @@ fun WeekCalendarScreen(
                                         )
                                     )
                                 }
+                                keyboardController?.hide()
                                 quickAddDraft = null
                             },
                             shape = CircleShape,
-                            containerColor = TaktPurple,
-                            contentColor = Color.White,
+                            containerColor = if (qaTitle.isNotBlank()) TaktPurple else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (qaTitle.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(Icons.Default.Send, contentDescription = "Save", modifier = Modifier.size(18.dp))
