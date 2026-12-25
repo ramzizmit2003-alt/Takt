@@ -949,7 +949,7 @@ fun TaktApp(
                                         IconButton(onClick = { showMultiSectionDialog = true }) {
                                             Icon(Icons.Default.GridView, contentDescription = "Section")
                                         }
-                                        IconButton(onClick = { showMoveDialog = true }) {
+                                        IconButton(onClick = { val first = state.tasks.find { it.id in selectedIds }; if (first != null) moveTargetTask = first }) {
                                             Icon(Icons.Default.DriveFileMove, contentDescription = "Move to List")
                                         }
                                         IconButton(onClick = {
@@ -1007,8 +1007,7 @@ fun TaktApp(
                                                     leadingIcon = { Icon(Icons.Default.Send, null, modifier = Modifier.size(18.dp)) },
                                                     text = { Text("Share") },
                                                     onClick = {
-                                                        val body = state.tasks.filter { it.id in selectedIds }.joinToString("
-") { "• ${it.title}" }
+                                                        val body = state.tasks.filter { it.id in selectedIds }.joinToString("\n") { "• ${it.title}" }
                                                         val sendIntent = Intent().apply {
                                                             action = Intent.ACTION_SEND
                                                             putExtra(Intent.EXTRA_TEXT, body)
