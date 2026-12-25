@@ -1,4 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Takt</string>
-    <string name="widget_name">Takt Week &amp; Progress</string>
+    <string name="shortcut_add_task">Add Task</string>
+    <string name="shortcut_today">Today</string>
+    <string name="shortcut_calendar">Calendar</string>
+    <string name="widget_week_name">Takt Week &amp; Progress</string>
+    <string name="widget_habit_name">Takt Habit Week</string>
+    <string name="widget_focus_name">Takt Focus (Pomo)</string>
+    <string name="widget_empty">All caught up!</string>
 </resources>

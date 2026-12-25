@@ -8,45 +8,77 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.nexohub.takt.data.ThemeMode
 
-val ElectricViolet = Color(0xFF7C3AED)
-val DeepRoyalPurple = Color(0xFF4C1D95)
-val ObsidianPlum = Color(0xFF110D1D)
-val DarkCard = Color(0xFF1B152C)
-val SoftLavenderWhite = Color(0xFFFAF8FF)
-val LavenderAccent = Color(0xFFA78BFA)
-val EmeraldOk = Color(0xFF10B981)
-val AmberWarn = Color(0xFFF59E0B)
-val SkyInfo = Color(0xFF38BDF8)
+val TaktPurple = Color(0xFF7C3AED)
+val TaktPurpleDeep = Color(0xFF4C1D95)
+val TaktPurpleGlow = Color(0xFFA78BFA)
+val TaktDarkBg = Color(0xFF110D1D)
+val TaktDarkSurface = Color(0xFF1A142B)
+val TaktAmoledBg = Color(0xFF000000)
+val TaktAmoledSurface = Color(0xFF0E0B16)
+val TaktLightBg = Color(0xFFFAF8FF)
+val TaktLightSurface = Color(0xFFFFFFFF)
 
-private val TaktDarkColors = darkColorScheme(
-    primary = ElectricViolet,
+private val DarkScheme = darkColorScheme(
+    primary = TaktPurple,
     onPrimary = Color.White,
-    secondary = LavenderAccent,
-    background = ObsidianPlum,
-    onBackground = SoftLavenderWhite,
-    surface = DarkCard,
-    onSurface = SoftLavenderWhite
+    primaryContainer = TaktPurpleDeep,
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = TaktPurpleGlow,
+    onSecondary = Color(0xFF1A1033),
+    background = TaktDarkBg,
+    onBackground = TaktLightBg,
+    surface = TaktDarkSurface,
+    onSurface = TaktLightBg,
+    surfaceVariant = Color(0xFF241B3A),
+    onSurfaceVariant = Color(0xFFC4B5FD),
+    outline = Color(0xFF3E3160)
 )
 
-private val TaktLightColors = lightColorScheme(
-    primary = ElectricViolet,
+private val AmoledScheme = darkColorScheme(
+    primary = TaktPurple,
     onPrimary = Color.White,
-    secondary = DeepRoyalPurple,
-    background = SoftLavenderWhite,
-    onBackground = ObsidianPlum,
-    surface = Color.White,
-    onSurface = ObsidianPlum
+    primaryContainer = TaktPurpleDeep,
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = TaktPurpleGlow,
+    onSecondary = Color(0xFF0E0B16),
+    background = TaktAmoledBg,
+    onBackground = TaktLightBg,
+    surface = TaktAmoledSurface,
+    onSurface = TaktLightBg,
+    surfaceVariant = Color(0xFF161124),
+    onSurfaceVariant = Color(0xFFC4B5FD),
+    outline = Color(0xFF2D2347)
+)
+
+private val LightScheme = lightColorScheme(
+    primary = TaktPurple,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = TaktPurpleDeep,
+    secondary = TaktPurpleDeep,
+    onSecondary = Color.White,
+    background = TaktLightBg,
+    onBackground = TaktDarkBg,
+    surface = TaktLightSurface,
+    onSurface = TaktDarkBg,
+    surfaceVariant = Color(0xFFF1ECFF),
+    onSurfaceVariant = Color(0xFF5B4C86),
+    outline = Color(0xFFD8CEFA)
 )
 
 @Composable
-fun TaktTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
-    val useDark = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+fun TaktTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) {
+    val scheme = when (themeMode) {
+        ThemeMode.LIGHT -> LightScheme
+        ThemeMode.DARK -> DarkScheme
+        ThemeMode.AMOLED -> AmoledScheme
+        ThemeMode.SYSTEM -> if (isSystemInDarkTheme()) DarkScheme else LightScheme
     }
     MaterialTheme(
-        colorScheme = if (useDark) TaktDarkColors else TaktLightColors,
+        colorScheme = scheme,
         content = content
     )
 }

@@ -6,24 +6,35 @@ import java.util.UUID
 
 enum class TaskPriority(val level: Int, val labelEn: String, val labelAr: String) {
     NONE(0, "No Priority", "بدون أولوية"),
-    LOW(1, "Low Priority", "أولوية منخفضة"),
-    MEDIUM(2, "Medium Priority", "أولوية متوسطة"),
-    HIGH(3, "High Priority", "أولوية عالية")
+    LOW(1, "Low", "منخفضة"),
+    MEDIUM(2, "Medium", "متوسطة"),
+    HIGH(3, "High", "عالية")
 }
 
 enum class RepeatRule(val labelEn: String, val labelAr: String) {
     NONE("No repeat", "بدون تكرار"),
     DAILY("Daily", "يومي"),
     WEEKDAYS("Weekdays (Sun-Thu)", "أيام العمل (أحد-خميس)"),
-    WEEKLY("Weekly (custom)", "أسبوعي (مخصص)"),
-    YEARLY("Yearly", "سنوي")
+    WEEKLY("Weekly", "أسبوعي"),
+    MONTHLY("Monthly", "شهري"),
+    YEARLY("Yearly", "سنوي"),
+    CUSTOM("Custom", "مخصص")
 }
 
-enum class Quadrant(val labelEn: String, val labelAr: String) {
-    DO_FIRST("Do First", "افعل أولاً"),
-    SCHEDULE("Schedule", "جدولة"),
-    DELEGATE("Delegate", "تفويض"),
-    ELIMINATE("Eliminate", "إزالة")
+enum class ReminderOption(val labelEn: String, val labelAr: String) {
+    NONE("None", "بدون"),
+    ON_TIME("On time", "في الوقت"),
+    FIVE_MIN("5 min early", "قبل 5 د"),
+    THIRTY_MIN("30 min early", "قبل 30 د"),
+    ONE_HOUR("1 hour early", "قبل ساعة"),
+    ONE_DAY("1 day early", "قبل يوم")
+}
+
+enum class Quadrant(val roman: String, val labelEn: String, val labelAr: String) {
+    DO_FIRST("I", "Urgent & Important", "عاجل ومهم"),
+    SCHEDULE("II", "Not Urgent & Important", "مهم غير عاجل"),
+    DELEGATE("III", "Urgent & Unimportant", "عاجل غير مهم"),
+    ELIMINATE("IV", "Not Urgent & Unimportant", "غير عاجل وغير مهم")
 }
 
 enum class HabitSection(val labelEn: String, val labelAr: String) {
@@ -41,16 +52,17 @@ enum class HabitFrequency(val labelEn: String, val labelAr: String) {
 
 enum class AppTab(val route: String, val labelEn: String, val labelAr: String) {
     TASKS("tasks", "Tasks", "المهام"),
+    WEEK("week", "Calendar", "التقويم"),
+    HABITS("habits", "Habits", "العادات"),
     MATRIX("matrix", "Matrix", "المصفوفة"),
-    WEEK("week", "Week", "الأسبوع"),
-    FOCUS("focus", "Focus", "التركيز"),
-    HABITS("habits", "Habits", "العادات")
+    FOCUS("focus", "Focus", "التركيز")
 }
 
 enum class ThemeMode(val labelEn: String, val labelAr: String) {
     SYSTEM("System", "النظام"),
     LIGHT("Light", "فاتح"),
-    DARK("Dark", "داكن")
+    DARK("Dark Purple", "داكن بنفسجي"),
+    AMOLED("Pure Black (AMOLED)", "أسود نقي (AMOLED)")
 }
 
 enum class SoundTone(val labelEn: String, val labelAr: String) {
@@ -58,6 +70,27 @@ enum class SoundTone(val labelEn: String, val labelAr: String) {
     SOFT_CLICK("Soft Click", "نقرة ناعمة"),
     PURPLE_CHIME("Purple Chime", "نغمة Takt"),
     CLASSIC_BEEP("Classic Beep", "تنبيه كلاسيكي")
+}
+
+enum class TimeFormatMode(val labelEn: String, val labelAr: String) {
+    SYSTEM("System Default", "افتراضي الهاتف"),
+    H12("12 Hour", "12 ساعة"),
+    H24("24 Hour", "24 ساعة")
+}
+
+enum class CalendarViewMode(val labelEn: String, val labelAr: String) {
+    DAY("Day", "يوم"),
+    THREE_DAY("3 Day", "3 أيام"),
+    WEEK("Week", "أسبوع")
+}
+
+enum class SmartListType(val labelEn: String, val labelAr: String) {
+    TODAY("Today", "اليوم"),
+    TOMORROW("Tomorrow", "غداً"),
+    NEXT_7_DAYS("Next 7 Days", "آخر 7 أيام"),
+    ALL("All", "الكل"),
+    WONT_DO("Won't Do", "لن أفعله"),
+    COMPLETED("Completed", "المكتملة")
 }
 
 data class SubtaskItem(
@@ -75,28 +108,51 @@ data class TaskItem(
     val priority: TaskPriority = TaskPriority.NONE,
     val quadrant: Quadrant = Quadrant.DO_FIRST,
     val completed: Boolean = false,
+    val wontDo: Boolean = false,
+    val pinned: Boolean = false,
     val dueDateIso: String = "",
+    val isAllDay: Boolean = true,
     val startMinutes: Int? = null,
     val durationMinutes: Int = 60,
+    val reminder: ReminderOption = ReminderOption.NONE,
+    val constantReminder: Boolean = false,
     val repeatRule: RepeatRule = RepeatRule.NONE,
+    val repeatInterval: Int = 1,
     val repeatDays: List<Int> = emptyList(),
+    val repeatEndIso: String = "",
+    val repeatEndCount: Int = 0,
     val tags: List<String> = emptyList(),
     val subtasks: List<SubtaskItem> = emptyList(),
+    val focusedMinutes: Int = 0,
     val parentTaskId: String? = null
+)
+
+data class HabitLogEntry(
+    val dateIso: String,
+    val mood: Int = 3, // 1..5
+    val note: String = ""
 )
 
 data class HabitItem(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val icon: String = "⭐",
+    val customImageUri: String = "",
+    val monogramLetter: String = "",
+    val monogramColorHex: String = "#7C3AED",
     val section: HabitSection = HabitSection.OTHERS,
     val frequency: HabitFrequency = HabitFrequency.DAILY,
     val weeklyDays: List<Int> = listOf(1, 2, 3, 4, 5, 6, 7),
     val intervalDays: Int = 2,
+    val goalUnit: String = "Count",
+    val goalTarget: Int = 1,
     val goalDays: Int = 0, // 0 = Forever
     val reminders: List<String> = emptyList(),
     val quote: String = "",
-    val completedDates: List<String> = emptyList()
+    val autoPopupLog: Boolean = true,
+    val completedDates: List<String> = emptyList(),
+    val skippedDates: List<String> = emptyList(),
+    val logs: List<HabitLogEntry> = emptyList()
 )
 
 data class HabitPreset(
@@ -106,6 +162,42 @@ data class HabitPreset(
     val category: String,
     val section: HabitSection,
     val quote: String = ""
+)
+
+data class FocusTimerPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val icon: String = "🍅",
+    val durationMinutes: Int = 25,
+    val linkedTaskId: String? = null,
+    val linkedHabitId: String? = null
+)
+
+data class ListMeta(
+    val name: String,
+    val icon: String = "📋",
+    val colorHex: String = "#7C3AED",
+    val folderName: String = ""
+)
+
+data class FolderMeta(
+    val name: String,
+    val pinned: Boolean = false,
+    val collapsed: Boolean = false
+)
+
+data class TagMeta(
+    val name: String,
+    val colorHex: String = "#A78BFA"
+)
+
+data class FilterMeta(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val listName: String = "",
+    val tagName: String = "",
+    val priority: TaskPriority? = null,
+    val keyword: String = ""
 )
 
 data class UserProfile(
@@ -119,8 +211,32 @@ data class TaktSettings(
     val language: String = "en",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val soundTone: SoundTone = SoundTone.PURPLE_CHIME,
+    val timeFormat: TimeFormatMode = TimeFormatMode.SYSTEM,
+    val startDayOfWeek: Int = Calendar.SUNDAY,
+    val showWeekNumbers: Boolean = true,
+    val countdownMode: Boolean = false,
+    val fontSizeScale: Float = 1.0f,
+    val showSidebarCount: Boolean = true,
+    val hideNote: Boolean = false,
+    val strikethroughCompleted: Boolean = true,
+    val maxTabs: Int = 5,
     val visibleTabs: List<AppTab> = AppTab.values().toList(),
     val tabOrder: List<AppTab> = AppTab.values().toList(),
+    val dailyNotificationEnabled: Boolean = false,
+    val dailyNotificationTime: String = "09:00",
+    val reminderStickStatusBar: Boolean = false,
+    val constantReminderEnabled: Boolean = false,
+    val appHaptics: Boolean = true,
+    val pomoDurationMinutes: Int = 25,
+    val shortBreakMinutes: Int = 5,
+    val longBreakMinutes: Int = 15,
+    val pomosPerLongBreak: Int = 4,
+    val autoStartPomo: Boolean = false,
+    val autoFullScreenFocus: Boolean = false,
+    val antiBurnInFocus: Boolean = true,
+    val autoWeeklyHabitCsv: Boolean = true,
+    val swipeLeftAction: String = "Delete",
+    val swipeRightAction: String = "Complete",
     val supabaseUrl: String = "",
     val supabaseAnonKey: String = ""
 )
@@ -128,11 +244,86 @@ data class TaktSettings(
 data class TaktState(
     val tasks: List<TaskItem> = emptyList(),
     val lists: List<String> = listOf("Inbox", "Work", "Personal", "Learning", "Health"),
+    val listMetas: List<ListMeta> = emptyList(),
+    val folders: List<FolderMeta> = emptyList(),
     val tags: List<String> = emptyList(),
+    val tagMetas: List<TagMeta> = emptyList(),
+    val filters: List<FilterMeta> = emptyList(),
     val habits: List<HabitItem> = emptyList(),
+    val focusTimers: List<FocusTimerPreset> = emptyList(),
+    val focusMinutesToday: Int = 0,
     val settings: TaktSettings = TaktSettings(),
     val user: UserProfile = UserProfile()
 )
+
+data class QuickParseResult(
+    val cleanTitle: String,
+    val dueDateIso: String? = null,
+    val startMinutes: Int? = null,
+    val tag: String? = null
+)
+
+object TaktQuickParse {
+    fun parse(raw: String): QuickParseResult {
+        var text = raw.trim()
+        var dateIso: String? = null
+        var startMin: Int? = null
+        var foundTag: String? = null
+
+        val lower = text.lowercase(Locale.US)
+        if (lower.contains("tomorrow") || text.contains("غدا") || text.contains("غداً")) {
+            dateIso = TaktDates.offsetFromTodayIso(1)
+            text = text.replace(Regex("(?i)\\btomorrow\\b"), "").replace("غداً", "").replace("غدا", "")
+        } else if (lower.contains("today") || text.contains("اليوم")) {
+            dateIso = TaktDates.todayIso()
+            text = text.replace(Regex("(?i)\\btoday\\b"), "").replace("اليوم", "")
+        }
+
+        val timeRegex = Regex("(?i)\\b(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\b")
+        val match = timeRegex.find(text)
+        if (match != null && (match.groupValues[3].isNotEmpty() || match.groupValues[2].isNotEmpty())) {
+            var h = match.groupValues[1].toIntOrNull() ?: 0
+            val m = match.groupValues[2].toIntOrNull() ?: 0
+            val ampm = match.groupValues[3].lowercase(Locale.US)
+            if (ampm == "pm" && h < 12) h += 12
+            if (ampm == "am" && h == 12) h = 0
+            if (h in 0..23 && m in 0..59) {
+                startMin = h * 60 + m
+                text = text.removeRange(match.range)
+            }
+        }
+
+        val tagRegex = Regex("#([\\p{L}\\p{N}_-]+)")
+        val tagMatch = tagRegex.find(text)
+        if (tagMatch != null) {
+            foundTag = tagMatch.groupValues[1]
+            text = text.removeRange(tagMatch.range)
+        }
+
+        return QuickParseResult(
+            cleanTitle = text.replace(Regex("\\s+"), " ").trim(),
+            dueDateIso = dateIso,
+            startMinutes = startMin,
+            tag = foundTag
+        )
+    }
+}
+
+object TaktPrioritySync {
+    fun priorityToQuadrant(p: TaskPriority): Quadrant = when (p) {
+        TaskPriority.HIGH -> Quadrant.DO_FIRST
+        TaskPriority.MEDIUM -> Quadrant.SCHEDULE
+        TaskPriority.LOW -> Quadrant.DELEGATE
+        TaskPriority.NONE -> Quadrant.ELIMINATE
+    }
+
+    fun quadrantToPriority(q: Quadrant): TaskPriority = when (q) {
+        Quadrant.DO_FIRST -> TaskPriority.HIGH
+        Quadrant.SCHEDULE -> TaskPriority.MEDIUM
+        Quadrant.DELEGATE -> TaskPriority.LOW
+        Quadrant.ELIMINATE -> TaskPriority.NONE
+    }
+}
 
 object TaktDates {
     fun todayCalendar(): Calendar {
@@ -172,33 +363,51 @@ object TaktDates {
         return toIso(c)
     }
 
-    fun dayOfMonthToday(): Int = todayCalendar().get(Calendar.DAY_OF_MONTH)
+    fun nowMinutesOfDay(): Int {
+        val c = Calendar.getInstance()
+        return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+    }
 
-    fun startOfWeekSunday(offsetWeeks: Int = 0): Calendar {
+    fun nowTimestampLabel(): String {
+        val c = Calendar.getInstance()
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d %02d:%02d",
+            c.get(Calendar.YEAR),
+            c.get(Calendar.MONTH) + 1,
+            c.get(Calendar.DAY_OF_MONTH),
+            c.get(Calendar.HOUR_OF_DAY),
+            c.get(Calendar.MINUTE)
+        )
+    }
+
+    fun startOfWeek(offsetWeeks: Int = 0, firstDay: Int = Calendar.SUNDAY): Calendar {
         val c = todayCalendar()
-        val dow = c.get(Calendar.DAY_OF_WEEK) // Sun = 1 .. Sat = 7
-        c.add(Calendar.DAY_OF_MONTH, -(dow - Calendar.SUNDAY))
+        val dow = c.get(Calendar.DAY_OF_WEEK)
+        var diff = dow - firstDay
+        if (diff < 0) diff += 7
+        c.add(Calendar.DAY_OF_MONTH, -diff)
         c.add(Calendar.DAY_OF_MONTH, offsetWeeks * 7)
         return c
     }
 
-    fun weekDaysIso(offsetWeeks: Int = 0): List<String> {
-        val start = startOfWeekSunday(offsetWeeks)
+    fun weekDaysIso(offsetWeeks: Int = 0, firstDay: Int = Calendar.SUNDAY): List<String> {
+        val start = startOfWeek(offsetWeeks, firstDay)
         return (0..6).map { i ->
             val d = (start.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, i) }
             toIso(d)
         }
     }
 
-    fun weekNumber(offsetWeeks: Int = 0): Int {
-        val c = startOfWeekSunday(offsetWeeks)
-        c.firstDayOfWeek = Calendar.SUNDAY
+    fun weekNumber(offsetWeeks: Int = 0, firstDay: Int = Calendar.SUNDAY): Int {
+        val c = startOfWeek(offsetWeeks, firstDay)
+        c.firstDayOfWeek = firstDay
         c.minimalDaysInFirstWeek = 1
         return c.get(Calendar.WEEK_OF_YEAR)
     }
 
-    fun monthShortLabel(offsetWeeks: Int = 0): String {
-        val c = startOfWeekSunday(offsetWeeks)
+    fun monthShortLabel(offsetWeeks: Int = 0, firstDay: Int = Calendar.SUNDAY): String {
+        val c = startOfWeek(offsetWeeks, firstDay)
         c.add(Calendar.DAY_OF_MONTH, 3)
         return c.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
     }
@@ -208,8 +417,12 @@ object TaktDates {
         return c.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.SHORT, Locale.US) ?: ""
     }
 
-    fun dayNumber(iso: String): Int {
-        return fromIso(iso)?.get(Calendar.DAY_OF_MONTH) ?: 0
+    fun dayNumber(iso: String): Int = fromIso(iso)?.get(Calendar.DAY_OF_MONTH) ?: 0
+
+    fun daysUntil(iso: String): Int? {
+        val target = fromIso(iso) ?: return null
+        val diffMs = target.timeInMillis - todayCalendar().timeInMillis
+        return (diffMs / 86_400_000L).toInt()
     }
 
     fun formatMinutes(totalMinutes: Int, is24Hour: Boolean): String {
@@ -229,29 +442,51 @@ object TaktDates {
         }
     }
 
-    fun computeStreak(completedDates: List<String>): Int {
+    fun computeStreak(completedDates: List<String>, skippedDates: List<String> = emptyList()): Int {
         if (completedDates.isEmpty()) return 0
-        val set = completedDates.toSet()
+        val doneSet = completedDates.toSet()
+        val skipSet = skippedDates.toSet()
         var streak = 0
         val cursor = todayCalendar()
-        if (!set.contains(toIso(cursor))) {
+        val todayStr = toIso(cursor)
+        if (!doneSet.contains(todayStr) && !skipSet.contains(todayStr)) {
             cursor.add(Calendar.DAY_OF_MONTH, -1)
         }
-        while (set.contains(toIso(cursor))) {
-            streak++
+        var guard = 0
+        while (guard < 3650) {
+            val iso = toIso(cursor)
+            if (doneSet.contains(iso)) {
+                streak++
+            } else if (!skipSet.contains(iso)) {
+                break
+            }
             cursor.add(Calendar.DAY_OF_MONTH, -1)
+            guard++
         }
         return streak
     }
 
     fun todayCompletionPercent(tasks: List<TaskItem>): Int {
-        if (tasks.isEmpty()) return 0
-        val done = tasks.count { it.completed }
-        return ((done * 100f) / tasks.size).toInt().coerceIn(0, 100)
+        val today = todayIso()
+        val active = tasks.filter { !it.wontDo && (it.dueDateIso.isBlank() || it.dueDateIso == today) }
+        if (active.isEmpty()) return 0
+        val done = active.count { it.completed }
+        return ((done * 100f) / active.size).toInt().coerceIn(0, 100)
     }
 
-    fun friendlyDateLabel(iso: String, isAr: Boolean): String {
+    fun friendlyDateLabel(iso: String, isAr: Boolean, countdownMode: Boolean = false): String {
         if (iso.isBlank()) return if (isAr) "بدون تاريخ" else "No date"
+        if (countdownMode) {
+            val diff = daysUntil(iso)
+            if (diff != null) {
+                return when {
+                    diff == 0 -> if (isAr) "اليوم" else "Today"
+                    diff == 1 -> if (isAr) "متبقي يوم" else "1d left"
+                    diff > 1 -> if (isAr) "متبقي $diff يوم" else "${diff}d left"
+                    else -> if (isAr) "متأخر ${-diff} يوم" else "${-diff}d overdue"
+                }
+            }
+        }
         val today = todayIso()
         val tomorrow = offsetFromTodayIso(1)
         if (iso == today) return if (isAr) "اليوم" else "Today"
@@ -266,26 +501,34 @@ object TaktHabitCatalog {
     val emojis = listOf(
         "💧", "🏃", "📚", "🧘", "🏋️", "🥗", "😴", "🧠",
         "✍️", "🎯", "🔥", "⭐", "🌿", "🚶", "🚴", "🏊",
-        "🎨", "🎵", "🎸", "🎧", "💻", "📱", "🧹", "🛒",
-        "💊", "☀️", "🌙", "☕", "🍵", "🍎", "🥦", "💰",
-        "📝", "🗣️", "🤝", "🙏", "❤️", "😊", "🏆", "🚀",
-        "📖", "🕌", "⏱️", "📵", "🌱", "🎮", "🧩", "📸"
+        "🎨", "🎵", "💻", "🧹", "💊", "☀️", "🌙", "☕",
+        "📝", "❤️", "😊", "🏆", "🚀", "📖", "⏱️", "📵"
+    )
+
+    val monogramColors = listOf(
+        "#7C3AED", "#A78BFA", "#4C1D95", "#2563EB", "#0D9488",
+        "#16A34A", "#D97706", "#DC2626", "#DB2777", "#64748B"
+    )
+
+    val goalUnits = listOf("Count", "Cup", "ml", "Minute", "Hour", "km", "Page")
+
+    val quotes = listOf(
+        "Show up every single day.",
+        "Small gains compound.",
+        "Consistency beats intensity.",
+        "Guard your attention.",
+        "One step at a time."
     )
 
     val categories = listOf("Suggested", "Health", "Sports", "Mindset")
 
+    // Streamlined essential presets only (removed filler)
     val presets = listOf(
-        HabitPreset("Daily Check-in", "تسجيل اليوم", "✅", "Suggested", HabitSection.MORNING, "Show up every single day."),
         HabitPreset("Drink Water", "شرب الماء", "💧", "Health", HabitSection.MORNING, "Hydration fuels focus."),
-        HabitPreset("Eat Breakfast", "وجبة الفطور", "🥗", "Health", HabitSection.MORNING, "Start strong."),
         HabitPreset("Read 20 min", "قراءة 20 دقيقة", "📚", "Mindset", HabitSection.NIGHT, "One chapter a day."),
-        HabitPreset("Morning Walk", "المشي صباحاً", "🚶", "Sports", HabitSection.MORNING, "Clear mind, active body."),
         HabitPreset("Workout", "تمرين رياضي", "🏋️", "Sports", HabitSection.AFTERNOON, "Consistency beats intensity."),
-        HabitPreset("Meditate", "تأمل وهدوء", "🧘", "Mindset", HabitSection.NIGHT, "Breathe and reset."),
+        HabitPreset("Morning Walk", "المشي صباحاً", "🚶", "Sports", HabitSection.MORNING, "Clear mind, active body."),
         HabitPreset("Early to Bed", "النوم باكراً", "😴", "Health", HabitSection.NIGHT, "Protect your sleep."),
-        HabitPreset("Learn New Words", "تعلم كلمات جديدة", "🧠", "Mindset", HabitSection.AFTERNOON, "Small gains compound."),
-        HabitPreset("No Doomscrolling", "تجنب التصفح العشوائي", "📵", "Mindset", HabitSection.OTHERS, "Guard your attention."),
-        HabitPreset("Running", "الجري", "🏃", "Sports", HabitSection.MORNING, "Chase momentum."),
         HabitPreset("Journaling", "كتابة اليوميات", "✍️", "Suggested", HabitSection.NIGHT, "Reflect to grow.")
     )
 }

@@ -3,36 +3,62 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
     android:orientation="vertical"
+    android:background="@drawable/widget_bg"
     android:padding="12dp">
 
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
         <ImageView
             android:id="@+id/widget_logo"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="Takt"
-            android:src="@drawable/takt_logo" />
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/takt_logo"
+            android:contentDescription="Takt" />
 
         <TextView
-            android:id="@+id/widget_header"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="Dec"
-            android:textColor="#FAF8FF"
+            android:id="@+id/widget_prev_week"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_marginStart="6dp"
+            android:gravity="center"
+            android:text="&lt;"
+            android:textColor="#A78BFA"
             android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/widget_percent"
+            android:id="@+id/widget_month"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Dec"
+            android:textColor="#FAF8FF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_next_week"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:gravity="center"
+            android:text="&gt;"
+            android:textColor="#A78BFA"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="" />
+
+        <TextView
+            android:id="@+id/widget_pct"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
@@ -42,7 +68,7 @@
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/widget_add_btn"
+            android:id="@+id/widget_add"
             android:layout_width="26dp"
             android:layout_height="26dp"
             android:background="@drawable/widget_add_bg"
@@ -53,37 +79,62 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Progress Bar -->
     <ProgressBar
         android:id="@+id/widget_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="8dp"
+        android:layout_height="4dp"
+        android:layout_marginTop="6dp"
         android:max="100"
         android:progress="0"
         android:progressTint="#7C3AED"
         android:progressBackgroundTint="#2D2545" />
 
+    <!-- 7-Day Strip -->
     <TextView
         android:id="@+id/widget_week_strip"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:fontFamily="monospace"
+        android:layout_marginTop="6dp"
         android:gravity="center"
-        android:text="Sun Mon Tue Wed Thu Fri Sat"
+        android:maxLines="1"
+        android:text="S  M  T  W  T  F  S"
         android:textColor="#C4B5FD"
         android:textSize="10sp" />
 
+    <!-- Task rows with direct check toggle -->
     <TextView
-        android:id="@+id/widget_tasks_list"
+        android:id="@+id/widget_task_1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
+        android:maxLines="1"
         android:ellipsize="end"
-        android:lineSpacingExtra="4dp"
-        android:maxLines="4"
-        android:text="No tasks yet"
+        android:text="All caught up!"
         android:textColor="#FAF8FF"
         android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/widget_task_2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:text=""
+        android:textColor="#E2D9F3"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/widget_task_3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:text=""
+        android:textColor="#E2D9F3"
+        android:textSize="12sp" />
+
 </LinearLayout>

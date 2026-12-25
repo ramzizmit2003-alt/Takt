@@ -3,8 +3,9 @@ package com.nexohub.takt.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
-class TaktRepository(context: Context) {
+class TaktRepository(private val context: Context) {
     private val prefs = context.getSharedPreferences("takt_prefs_v2", Context.MODE_PRIVATE)
 
     fun loadState(): TaktState {
@@ -17,26 +18,79 @@ class TaktRepository(context: Context) {
         prefs.edit().putString("state_json", json).apply()
     }
 
+    fun exportJson(state: TaktState): String = serializeState(state).toString(2)
+
+    fun importJson(raw: String): TaktState? {
+        return runCatching {
+            val parsed = parseState(JSONObject(raw))
+            saveState(parsed)
+            parsed
+        }.getOrNull()
+    }
+
+    fun exportHabitLogsCsv(state: TaktState): File {
+        val sb = StringBuilder()
+        sb.append("Date,Habit,Mood(1-5),Note,Completed\n")
+        state.habits.forEach { h ->
+            val doneSet = h.completedDates.toSet()
+            h.logs.forEach { log ->
+                val safeHabit = h.name.replace("\"", "\"\"")
+                val safeNote = log.note.replace("\"", "\"\"").replace("\n", " ")
+                sb.append("${log.dateIso},\"$safeHabit\",${log.mood},\"$safeNote\",${doneSet.contains(log.dateIso)}\n")
+            }
+        }
+        val dir = File(context.filesDir, "exports").apply { mkdirs() }
+        val file = File(dir, "Takt-HabitLogs-${TaktDates.todayIso()}.csv")
+        file.writeText(sb.toString())
+        return file
+    }
+
+    fun saveWidgetConfig(widgetId: Int, theme: String, opacityPercent: Int, habitId: String) {
+        prefs.edit()
+            .putString("w_theme_$widgetId", theme)
+            .putInt("w_opacity_$widgetId", opacityPercent.coerceIn(0, 100))
+            .putString("w_habit_$widgetId", habitId)
+            .apply()
+    }
+
+    fun getWidgetTheme(widgetId: Int): String = prefs.getString("w_theme_$widgetId", "Dark") ?: "Dark"
+    fun getWidgetOpacity(widgetId: Int): Int = prefs.getInt("w_opacity_$widgetId", 90)
+    fun getWidgetHabitId(widgetId: Int): String = prefs.getString("w_habit_$widgetId", "") ?: ""
+
+    fun getWidgetWeekOffset(widgetId: Int): Int = prefs.getInt("w_week_$widgetId", 0)
+    fun setWidgetWeekOffset(widgetId: Int, offset: Int) {
+        prefs.edit().putInt("w_week_$widgetId", offset).apply()
+    }
+
     private fun serializeState(state: TaktState): JSONObject {
         val root = JSONObject()
         val tasksArr = JSONArray()
         state.tasks.forEach { t ->
-            val obj = JSONObject()
-            obj.put("id", t.id)
-            obj.put("title", t.title)
-            obj.put("description", t.description)
-            obj.put("isChecklistMode", t.isChecklistMode)
-            obj.put("listName", t.listName)
-            obj.put("priority", t.priority.name)
-            obj.put("quadrant", t.quadrant.name)
-            obj.put("completed", t.completed)
-            obj.put("dueDateIso", t.dueDateIso)
-            if (t.startMinutes != null) obj.put("startMinutes", t.startMinutes)
-            obj.put("durationMinutes", t.durationMinutes)
-            obj.put("repeatRule", t.repeatRule.name)
-            obj.put("repeatDays", JSONArray(t.repeatDays))
-            obj.put("tags", JSONArray(t.tags))
-            if (t.parentTaskId != null) obj.put("parentTaskId", t.parentTaskId)
+            val o = JSONObject()
+            o.put("id", t.id)
+            o.put("title", t.title)
+            o.put("description", t.description)
+            o.put("isChecklistMode", t.isChecklistMode)
+            o.put("listName", t.listName)
+            o.put("priority", t.priority.name)
+            o.put("quadrant", t.quadrant.name)
+            o.put("completed", t.completed)
+            o.put("wontDo", t.wontDo)
+            o.put("pinned", t.pinned)
+            o.put("dueDateIso", t.dueDateIso)
+            o.put("isAllDay", t.isAllDay)
+            if (t.startMinutes != null) o.put("startMinutes", t.startMinutes)
+            o.put("durationMinutes", t.durationMinutes)
+            o.put("reminder", t.reminder.name)
+            o.put("constantReminder", t.constantReminder)
+            o.put("repeatRule", t.repeatRule.name)
+            o.put("repeatInterval", t.repeatInterval)
+            o.put("repeatDays", JSONArray(t.repeatDays))
+            o.put("repeatEndIso", t.repeatEndIso)
+            o.put("repeatEndCount", t.repeatEndCount)
+            o.put("tags", JSONArray(t.tags))
+            o.put("focusedMinutes", t.focusedMinutes)
+            if (t.parentTaskId != null) o.put("parentTaskId", t.parentTaskId)
             val subArr = JSONArray()
             t.subtasks.forEach { s ->
                 val so = JSONObject()
@@ -45,71 +99,160 @@ class TaktRepository(context: Context) {
                 so.put("completed", s.completed)
                 subArr.put(so)
             }
-            obj.put("subtasks", subArr)
-            tasksArr.put(obj)
+            o.put("subtasks", subArr)
+            tasksArr.put(o)
         }
         root.put("tasks", tasksArr)
         root.put("lists", JSONArray(state.lists))
         root.put("tags", JSONArray(state.tags))
+        root.put("focusMinutesToday", state.focusMinutesToday)
+
+        val listMetasArr = JSONArray()
+        state.listMetas.forEach { m ->
+            listMetasArr.put(JSONObject().apply {
+                put("name", m.name)
+                put("icon", m.icon)
+                put("colorHex", m.colorHex)
+                put("folderName", m.folderName)
+            })
+        }
+        root.put("listMetas", listMetasArr)
+
+        val foldersArr = JSONArray()
+        state.folders.forEach { f ->
+            foldersArr.put(JSONObject().apply {
+                put("name", f.name)
+                put("pinned", f.pinned)
+                put("collapsed", f.collapsed)
+            })
+        }
+        root.put("folders", foldersArr)
+
+        val tagMetasArr = JSONArray()
+        state.tagMetas.forEach { tm ->
+            tagMetasArr.put(JSONObject().apply {
+                put("name", tm.name)
+                put("colorHex", tm.colorHex)
+            })
+        }
+        root.put("tagMetas", tagMetasArr)
+
+        val filtersArr = JSONArray()
+        state.filters.forEach { fl ->
+            filtersArr.put(JSONObject().apply {
+                put("id", fl.id)
+                put("name", fl.name)
+                put("listName", fl.listName)
+                put("tagName", fl.tagName)
+                if (fl.priority != null) put("priority", fl.priority.name)
+                put("keyword", fl.keyword)
+            })
+        }
+        root.put("filters", filtersArr)
 
         val habitsArr = JSONArray()
         state.habits.forEach { h ->
-            val obj = JSONObject()
-            obj.put("id", h.id)
-            obj.put("name", h.name)
-            obj.put("icon", h.icon)
-            obj.put("section", h.section.name)
-            obj.put("frequency", h.frequency.name)
-            obj.put("weeklyDays", JSONArray(h.weeklyDays))
-            obj.put("intervalDays", h.intervalDays)
-            obj.put("goalDays", h.goalDays)
-            obj.put("reminders", JSONArray(h.reminders))
-            obj.put("quote", h.quote)
-            obj.put("completedDates", JSONArray(h.completedDates))
-            habitsArr.put(obj)
+            val o = JSONObject()
+            o.put("id", h.id)
+            o.put("name", h.name)
+            o.put("icon", h.icon)
+            o.put("customImageUri", h.customImageUri)
+            o.put("monogramLetter", h.monogramLetter)
+            o.put("monogramColorHex", h.monogramColorHex)
+            o.put("section", h.section.name)
+            o.put("frequency", h.frequency.name)
+            o.put("weeklyDays", JSONArray(h.weeklyDays))
+            o.put("intervalDays", h.intervalDays)
+            o.put("goalUnit", h.goalUnit)
+            o.put("goalTarget", h.goalTarget)
+            o.put("goalDays", h.goalDays)
+            o.put("reminders", JSONArray(h.reminders))
+            o.put("quote", h.quote)
+            o.put("autoPopupLog", h.autoPopupLog)
+            o.put("completedDates", JSONArray(h.completedDates))
+            o.put("skippedDates", JSONArray(h.skippedDates))
+            val logsArr = JSONArray()
+            h.logs.forEach { log ->
+                logsArr.put(JSONObject().apply {
+                    put("dateIso", log.dateIso)
+                    put("mood", log.mood)
+                    put("note", log.note)
+                })
+            }
+            o.put("logs", logsArr)
+            habitsArr.put(o)
         }
         root.put("habits", habitsArr)
 
-        val settingsObj = JSONObject()
-        settingsObj.put("language", state.settings.language)
-        settingsObj.put("themeMode", state.settings.themeMode.name)
-        settingsObj.put("soundTone", state.settings.soundTone.name)
-        settingsObj.put("visibleTabs", JSONArray(state.settings.visibleTabs.map { it.name }))
-        settingsObj.put("tabOrder", JSONArray(state.settings.tabOrder.map { it.name }))
-        settingsObj.put("supabaseUrl", state.settings.supabaseUrl)
-        settingsObj.put("supabaseAnonKey", state.settings.supabaseAnonKey)
-        root.put("settings", settingsObj)
+        val timersArr = JSONArray()
+        state.focusTimers.forEach { ft ->
+            timersArr.put(JSONObject().apply {
+                put("id", ft.id)
+                put("name", ft.name)
+                put("icon", ft.icon)
+                put("durationMinutes", ft.durationMinutes)
+                if (ft.linkedTaskId != null) put("linkedTaskId", ft.linkedTaskId)
+                if (ft.linkedHabitId != null) put("linkedHabitId", ft.linkedHabitId)
+            })
+        }
+        root.put("focusTimers", timersArr)
 
-        val userObj = JSONObject()
-        userObj.put("signedIn", state.user.signedIn)
-        userObj.put("displayName", state.user.displayName)
-        userObj.put("email", state.user.email)
-        userObj.put("photoUrl", state.user.photoUrl)
-        root.put("user", userObj)
+        val s = state.settings
+        root.put("settings", JSONObject().apply {
+            put("language", s.language)
+            put("themeMode", s.themeMode.name)
+            put("soundTone", s.soundTone.name)
+            put("timeFormat", s.timeFormat.name)
+            put("startDayOfWeek", s.startDayOfWeek)
+            put("showWeekNumbers", s.showWeekNumbers)
+            put("countdownMode", s.countdownMode)
+            put("fontSizeScale", s.fontSizeScale.toDouble())
+            put("showSidebarCount", s.showSidebarCount)
+            put("hideNote", s.hideNote)
+            put("strikethroughCompleted", s.strikethroughCompleted)
+            put("maxTabs", s.maxTabs)
+            put("visibleTabs", JSONArray(s.visibleTabs.map { it.name }))
+            put("tabOrder", JSONArray(s.tabOrder.map { it.name }))
+            put("dailyNotificationEnabled", s.dailyNotificationEnabled)
+            put("dailyNotificationTime", s.dailyNotificationTime)
+            put("reminderStickStatusBar", s.reminderStickStatusBar)
+            put("constantReminderEnabled", s.constantReminderEnabled)
+            put("appHaptics", s.appHaptics)
+            put("pomoDurationMinutes", s.pomoDurationMinutes)
+            put("shortBreakMinutes", s.shortBreakMinutes)
+            put("longBreakMinutes", s.longBreakMinutes)
+            put("pomosPerLongBreak", s.pomosPerLongBreak)
+            put("autoStartPomo", s.autoStartPomo)
+            put("autoFullScreenFocus", s.autoFullScreenFocus)
+            put("antiBurnInFocus", s.antiBurnInFocus)
+            put("autoWeeklyHabitCsv", s.autoWeeklyHabitCsv)
+            put("swipeLeftAction", s.swipeLeftAction)
+            put("swipeRightAction", s.swipeRightAction)
+            put("supabaseUrl", s.supabaseUrl)
+            put("supabaseAnonKey", s.supabaseAnonKey)
+        })
 
+        root.put("user", JSONObject().apply {
+            put("signedIn", state.user.signedIn)
+            put("displayName", state.user.displayName)
+            put("email", state.user.email)
+            put("photoUrl", state.user.photoUrl)
+        })
         return root
     }
 
     private fun parseState(root: JSONObject): TaktState {
         val tasks = mutableListOf<TaskItem>()
-        val tasksArr = root.optJSONArray("tasks") ?: JSONArray()
-        for (i in 0 until tasksArr.length()) {
-            val o = tasksArr.optJSONObject(i) ?: continue
+        val ta = root.optJSONArray("tasks") ?: JSONArray()
+        for (i in 0 until ta.length()) {
+            val o = ta.optJSONObject(i) ?: continue
             val subs = mutableListOf<SubtaskItem>()
             val sa = o.optJSONArray("subtasks") ?: JSONArray()
             for (j in 0 until sa.length()) {
                 val so = sa.optJSONObject(j) ?: continue
-                subs.add(
-                    SubtaskItem(
-                        id = so.optString("id"),
-                        title = so.optString("title"),
-                        completed = so.optBoolean("completed", false)
-                    )
-                )
+                subs.add(SubtaskItem(so.optString("id"), so.optString("title"), so.optBoolean("completed", false)))
             }
-            val startMin = if (o.has("startMinutes") && !o.isNull("startMinutes")) {
-                o.optInt("startMinutes")
-            } else null
+            val startMin = if (o.has("startMinutes") && !o.isNull("startMinutes")) o.optInt("startMinutes") else null
             tasks.add(
                 TaskItem(
                     id = o.optString("id"),
@@ -120,13 +263,22 @@ class TaktRepository(context: Context) {
                     priority = safeEnum(o.optString("priority"), TaskPriority.NONE),
                     quadrant = safeEnum(o.optString("quadrant"), Quadrant.DO_FIRST),
                     completed = o.optBoolean("completed", false),
+                    wontDo = o.optBoolean("wontDo", false),
+                    pinned = o.optBoolean("pinned", false),
                     dueDateIso = o.optString("dueDateIso", ""),
+                    isAllDay = o.optBoolean("isAllDay", startMin == null),
                     startMinutes = startMin,
                     durationMinutes = o.optInt("durationMinutes", 60).coerceAtLeast(15),
+                    reminder = safeEnum(o.optString("reminder"), ReminderOption.NONE),
+                    constantReminder = o.optBoolean("constantReminder", false),
                     repeatRule = safeEnum(o.optString("repeatRule"), RepeatRule.NONE),
+                    repeatInterval = o.optInt("repeatInterval", 1).coerceAtLeast(1),
                     repeatDays = readIntList(o.optJSONArray("repeatDays")),
+                    repeatEndIso = o.optString("repeatEndIso", ""),
+                    repeatEndCount = o.optInt("repeatEndCount", 0),
                     tags = readStringList(o.optJSONArray("tags")),
                     subtasks = subs,
+                    focusedMinutes = o.optInt("focusedMinutes", 0),
                     parentTaskId = if (o.has("parentTaskId") && !o.isNull("parentTaskId")) o.optString("parentTaskId") else null
                 )
             )
@@ -137,33 +289,93 @@ class TaktRepository(context: Context) {
         }
         val tags = readStringList(root.optJSONArray("tags"))
 
+        val listMetas = mutableListOf<ListMeta>()
+        val lma = root.optJSONArray("listMetas") ?: JSONArray()
+        for (i in 0 until lma.length()) {
+            val o = lma.optJSONObject(i) ?: continue
+            listMetas.add(ListMeta(o.optString("name"), o.optString("icon", "📋"), o.optString("colorHex", "#7C3AED"), o.optString("folderName", "")))
+        }
+
+        val folders = mutableListOf<FolderMeta>()
+        val fa = root.optJSONArray("folders") ?: JSONArray()
+        for (i in 0 until fa.length()) {
+            val o = fa.optJSONObject(i) ?: continue
+            folders.add(FolderMeta(o.optString("name"), o.optBoolean("pinned", false), o.optBoolean("collapsed", false)))
+        }
+
+        val tagMetas = mutableListOf<TagMeta>()
+        val tma = root.optJSONArray("tagMetas") ?: JSONArray()
+        for (i in 0 until tma.length()) {
+            val o = tma.optJSONObject(i) ?: continue
+            tagMetas.add(TagMeta(o.optString("name"), o.optString("colorHex", "#A78BFA")))
+        }
+
+        val filters = mutableListOf<FilterMeta>()
+        val fla = root.optJSONArray("filters") ?: JSONArray()
+        for (i in 0 until fla.length()) {
+            val o = fla.optJSONObject(i) ?: continue
+            val prStr = o.optString("priority", "")
+            val pr = if (prStr.isNotBlank()) runCatching { TaskPriority.valueOf(prStr) }.getOrNull() else null
+            filters.add(FilterMeta(o.optString("id"), o.optString("name"), o.optString("listName", ""), o.optString("tagName", ""), pr, o.optString("keyword", "")))
+        }
+
         val habits = mutableListOf<HabitItem>()
         val ha = root.optJSONArray("habits") ?: JSONArray()
         for (i in 0 until ha.length()) {
             val o = ha.optJSONObject(i) ?: continue
+            val logs = mutableListOf<HabitLogEntry>()
+            val la = o.optJSONArray("logs") ?: JSONArray()
+            for (j in 0 until la.length()) {
+                val lo = la.optJSONObject(j) ?: continue
+                logs.add(HabitLogEntry(lo.optString("dateIso"), lo.optInt("mood", 3), lo.optString("note", "")))
+            }
             habits.add(
                 HabitItem(
                     id = o.optString("id"),
                     name = o.optString("name"),
                     icon = o.optString("icon", "⭐"),
+                    customImageUri = o.optString("customImageUri", ""),
+                    monogramLetter = o.optString("monogramLetter", ""),
+                    monogramColorHex = o.optString("monogramColorHex", "#7C3AED"),
                     section = safeEnum(o.optString("section"), HabitSection.OTHERS),
                     frequency = safeEnum(o.optString("frequency"), HabitFrequency.DAILY),
                     weeklyDays = readIntList(o.optJSONArray("weeklyDays")).ifEmpty { listOf(1, 2, 3, 4, 5, 6, 7) },
                     intervalDays = o.optInt("intervalDays", 2).coerceAtLeast(1),
+                    goalUnit = o.optString("goalUnit", "Count"),
+                    goalTarget = o.optInt("goalTarget", 1).coerceAtLeast(1),
                     goalDays = o.optInt("goalDays", 0),
                     reminders = readStringList(o.optJSONArray("reminders")),
                     quote = o.optString("quote", ""),
-                    completedDates = readStringList(o.optJSONArray("completedDates"))
+                    autoPopupLog = o.optBoolean("autoPopupLog", true),
+                    completedDates = readStringList(o.optJSONArray("completedDates")),
+                    skippedDates = readStringList(o.optJSONArray("skippedDates")),
+                    logs = logs
+                )
+            )
+        }
+
+        val timers = mutableListOf<FocusTimerPreset>()
+        val fta = root.optJSONArray("focusTimers") ?: JSONArray()
+        for (i in 0 until fta.length()) {
+            val o = fta.optJSONObject(i) ?: continue
+            timers.add(
+                FocusTimerPreset(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    icon = o.optString("icon", "🍅"),
+                    durationMinutes = o.optInt("durationMinutes", 25).coerceAtLeast(1),
+                    linkedTaskId = if (o.has("linkedTaskId") && !o.isNull("linkedTaskId")) o.optString("linkedTaskId") else null,
+                    linkedHabitId = if (o.has("linkedHabitId") && !o.isNull("linkedHabitId")) o.optString("linkedHabitId") else null
                 )
             )
         }
 
         val so = root.optJSONObject("settings") ?: JSONObject()
         val visRaw = readStringList(so.optJSONArray("visibleTabs"))
-            .mapNotNull { name -> runCatching { AppTab.valueOf(name) }.getOrNull() }
+            .mapNotNull { runCatching { AppTab.valueOf(it) }.getOrNull() }
             .ifEmpty { AppTab.values().toList() }
         val ordRaw = readStringList(so.optJSONArray("tabOrder"))
-            .mapNotNull { name -> runCatching { AppTab.valueOf(name) }.getOrNull() }
+            .mapNotNull { runCatching { AppTab.valueOf(it) }.getOrNull() }
             .distinct()
             .let { existing -> existing + AppTab.values().filterNot { it in existing } }
 
@@ -171,8 +383,32 @@ class TaktRepository(context: Context) {
             language = so.optString("language", "en").ifBlank { "en" },
             themeMode = safeEnum(so.optString("themeMode"), ThemeMode.SYSTEM),
             soundTone = safeEnum(so.optString("soundTone"), SoundTone.PURPLE_CHIME),
+            timeFormat = safeEnum(so.optString("timeFormat"), TimeFormatMode.SYSTEM),
+            startDayOfWeek = so.optInt("startDayOfWeek", java.util.Calendar.SUNDAY),
+            showWeekNumbers = so.optBoolean("showWeekNumbers", true),
+            countdownMode = so.optBoolean("countdownMode", false),
+            fontSizeScale = so.optDouble("fontSizeScale", 1.0).toFloat().coerceIn(0.85f, 1.3f),
+            showSidebarCount = so.optBoolean("showSidebarCount", true),
+            hideNote = so.optBoolean("hideNote", false),
+            strikethroughCompleted = so.optBoolean("strikethroughCompleted", true),
+            maxTabs = so.optInt("maxTabs", 5).coerceIn(4, 5),
             visibleTabs = visRaw,
             tabOrder = ordRaw,
+            dailyNotificationEnabled = so.optBoolean("dailyNotificationEnabled", false),
+            dailyNotificationTime = so.optString("dailyNotificationTime", "09:00"),
+            reminderStickStatusBar = so.optBoolean("reminderStickStatusBar", false),
+            constantReminderEnabled = so.optBoolean("constantReminderEnabled", false),
+            appHaptics = so.optBoolean("appHaptics", true),
+            pomoDurationMinutes = so.optInt("pomoDurationMinutes", 25).coerceIn(1, 180),
+            shortBreakMinutes = so.optInt("shortBreakMinutes", 5).coerceIn(1, 60),
+            longBreakMinutes = so.optInt("longBreakMinutes", 15).coerceIn(1, 60),
+            pomosPerLongBreak = so.optInt("pomosPerLongBreak", 4).coerceIn(1, 10),
+            autoStartPomo = so.optBoolean("autoStartPomo", false),
+            autoFullScreenFocus = so.optBoolean("autoFullScreenFocus", false),
+            antiBurnInFocus = so.optBoolean("antiBurnInFocus", true),
+            autoWeeklyHabitCsv = so.optBoolean("autoWeeklyHabitCsv", true),
+            swipeLeftAction = so.optString("swipeLeftAction", "Delete"),
+            swipeRightAction = so.optString("swipeRightAction", "Complete"),
             supabaseUrl = so.optString("supabaseUrl", ""),
             supabaseAnonKey = so.optString("supabaseAnonKey", "")
         )
@@ -188,8 +424,14 @@ class TaktRepository(context: Context) {
         return TaktState(
             tasks = tasks,
             lists = lists,
+            listMetas = listMetas,
+            folders = folders,
             tags = tags,
+            tagMetas = tagMetas,
+            filters = filters,
             habits = habits,
+            focusTimers = timers,
+            focusMinutesToday = root.optInt("focusMinutesToday", 0),
             settings = settings,
             user = user
         )
@@ -208,9 +450,7 @@ class TaktRepository(context: Context) {
     private fun readIntList(arr: JSONArray?): List<Int> {
         if (arr == null) return emptyList()
         val out = mutableListOf<Int>()
-        for (i in 0 until arr.length()) {
-            out.add(arr.optInt(i))
-        }
+        for (i in 0 until arr.length()) out.add(arr.optInt(i))
         return out
     }
 

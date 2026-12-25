@@ -1,4 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Takt</string>
-    <string name="widget_name">Takt الأسبوع والتقدم</string>
+    <string name="shortcut_add_task">إضافة مهمة</string>
+    <string name="shortcut_today">اليوم</string>
+    <string name="shortcut_calendar">التقويم</string>
+    <string name="widget_week_name">Takt الأسبوع والتقدم</string>
+    <string name="widget_habit_name">Takt العادة الأسبوعية</string>
+    <string name="widget_focus_name">Takt التركيز (Pomo)</string>
+    <string name="widget_empty">لا توجد مهام!</string>
 </resources>

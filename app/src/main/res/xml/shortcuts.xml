@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_task"
+        android:enabled="true"
+        android:icon="@drawable/takt_logo"
+        android:shortcutShortLabel="@string/shortcut_add_task">
+        <intent
+            android:action="com.nexohub.takt.ACTION_QUICK_ADD"
+            android:targetPackage="com.nexohub.takt"
+            android:targetClass="com.nexohub.takt.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="today"
+        android:enabled="true"
+        android:icon="@drawable/takt_logo"
+        android:shortcutShortLabel="@string/shortcut_today">
+        <intent
+            android:action="com.nexohub.takt.ACTION_OPEN_TODAY"
+            android:targetPackage="com.nexohub.takt"
+            android:targetClass="com.nexohub.takt.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="calendar"
+        android:enabled="true"
+        android:icon="@drawable/takt_logo"
+        android:shortcutShortLabel="@string/shortcut_calendar">
+        <intent
+            android:action="com.nexohub.takt.ACTION_OPEN_CALENDAR"
+            android:targetPackage="com.nexohub.takt"
+            android:targetClass="com.nexohub.takt.MainActivity" />
+    </shortcut>
+</shortcuts>
