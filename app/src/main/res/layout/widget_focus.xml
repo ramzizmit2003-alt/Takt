@@ -45,16 +45,18 @@
             android:layout_marginTop="2dp"
             android:text="Today: 0m"
             android:textColor="#FAF8FF"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/focus_widget_start"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:background="@drawable/widget_focus_btn_bg"
             android:gravity="center"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
             android:paddingTop="7dp"
             android:paddingBottom="7dp"
             android:text="▶ Start"

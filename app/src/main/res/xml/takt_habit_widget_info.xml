@@ -8,5 +8,6 @@
     android:initialLayout="@layout/widget_habit"
     android:previewLayout="@layout/widget_habit"
     android:configure="com.nexohub.takt.widget.WidgetConfigActivity"
+    android:widgetFeatures="reconfigurable"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

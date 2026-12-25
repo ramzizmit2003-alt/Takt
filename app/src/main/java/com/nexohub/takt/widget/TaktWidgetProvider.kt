@@ -14,6 +14,7 @@ import com.nexohub.takt.MainActivity
 import com.nexohub.takt.R
 import com.nexohub.takt.data.TaktDates
 import com.nexohub.takt.data.TaktRepository
+import com.nexohub.takt.data.TimeFormatMode
 
 class TaktWidgetProvider : AppWidgetProvider() {
 
@@ -126,11 +127,13 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 val theme = repo.getWidgetTheme(widgetId)
                 val opacity = repo.getWidgetOpacity(widgetId)
                 val isLight = theme == "Light"
+                val is24h = state.settings.timeFormat == TimeFormatMode.H24
 
                 val views = RemoteViews(context.packageName, R.layout.widget_takt)
                 applyOpacityBg(views, R.id.widget_bg_img, theme, opacity)
                 val textColor = if (isLight) Color.rgb(17, 13, 29) else Color.rgb(250, 248, 255)
                 val subColor = if (isLight) Color.rgb(91, 76, 134) else Color.rgb(196, 181, 253)
+                val overdueColor = Color.rgb(239, 68, 68)
 
                 val pct = TaktDates.todayCompletionPercent(state.tasks)
                 views.setTextViewText(R.id.widget_month, TaktDates.monthShortLabel(offsetWeeks, firstDay))
@@ -195,21 +198,37 @@ class TaktWidgetProvider : AppWidgetProvider() {
                     .sortedBy { it.completed }
                     .take(3)
 
-                val rowIds = intArrayOf(R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3)
+                val rowContainerIds = intArrayOf(R.id.widget_task_row_1, R.id.widget_task_row_2, R.id.widget_task_row_3)
+                val rowTextIds = intArrayOf(R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3)
+                val rowTimeIds = intArrayOf(R.id.widget_task_time_1, R.id.widget_task_time_2, R.id.widget_task_time_3)
+
                 if (dayTasks.isEmpty()) {
                     views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
                     views.setTextColor(R.id.widget_empty, subColor)
-                    for (rid in rowIds) views.setViewVisibility(rid, View.GONE)
+                    for (cid in rowContainerIds) views.setViewVisibility(cid, View.GONE)
                 } else {
                     views.setViewVisibility(R.id.widget_empty, View.GONE)
-                    for (i in rowIds.indices) {
-                        val rid = rowIds[i]
+                    for (i in rowContainerIds.indices) {
+                        val cid = rowContainerIds[i]
+                        val tid = rowTextIds[i]
+                        val timeId = rowTimeIds[i]
                         if (i < dayTasks.size) {
                             val t = dayTasks[i]
                             val mark = if (t.completed) "☑ " else "☐ "
-                            views.setTextViewText(rid, mark + t.title)
-                            views.setTextColor(rid, if (t.completed) subColor else textColor)
-                            views.setViewVisibility(rid, View.VISIBLE)
+                            views.setTextViewText(tid, mark + t.title)
+                            views.setTextColor(tid, if (t.completed) subColor else textColor)
+
+                            val timeLabel = when {
+                                t.startMinutes != null -> TaktDates.formatMinutes(t.startMinutes, is24h)
+                                t.dueDateIso.isNotBlank() && t.dueDateIso < todayIso && !t.completed ->
+                                    TaktDates.dayNumber(t.dueDateIso).toString() + " " + TaktDates.shortDayName(t.dueDateIso)
+                                else -> ""
+                            }
+                            views.setTextViewText(timeId, timeLabel)
+                            val isOverdue = !t.completed && t.dueDateIso.isNotBlank() && t.dueDateIso < todayIso
+                            views.setTextColor(timeId, if (isOverdue) overdueColor else subColor)
+
+                            views.setViewVisibility(cid, View.VISIBLE)
                             val toggleIntent = Intent(context, TaktWidgetProvider::class.java).apply {
                                 action = ACTION_TOGGLE_TASK
                                 putExtra(EXTRA_TASK_ID, t.id)
@@ -219,9 +238,9 @@ class TaktWidgetProvider : AppWidgetProvider() {
                                 context, widgetId * 100 + i + 10, toggleIntent,
                                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                             )
-                            views.setOnClickPendingIntent(rid, tpi)
+                            views.setOnClickPendingIntent(cid, tpi)
                         } else {
-                            views.setViewVisibility(rid, View.GONE)
+                            views.setViewVisibility(cid, View.GONE)
                         }
                     }
                 }

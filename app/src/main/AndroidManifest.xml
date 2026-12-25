@@ -43,6 +43,16 @@
         </activity>
 
         <receiver
+            android:name=".widget.TaskReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nexohub.takt.TASK_REMINDER_FIRE" />
+                <action android:name="com.nexohub.takt.TASK_REMINDER_COMPLETE" />
+                <action android:name="com.nexohub.takt.TASK_REMINDER_SNOOZE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".widget.TaktWidgetProvider"
             android:exported="true"
             android:label="@string/widget_week_name">

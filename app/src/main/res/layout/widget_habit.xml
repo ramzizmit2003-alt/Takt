@@ -47,7 +47,7 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- High-DPI Canvas circular progress arc -->
+        <!-- High-DPI Canvas circular progress arc (static vector shown in picker preview) -->
         <ImageView
             android:id="@+id/habit_widget_ring"
             android:layout_width="68dp"
@@ -55,7 +55,8 @@
             android:layout_marginTop="6dp"
             android:layout_marginBottom="6dp"
             android:contentDescription="@null"
-            android:scaleType="fitCenter" />
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_habit_preview_ring" />
 
         <!-- 7 circular day check badges -->
         <LinearLayout
