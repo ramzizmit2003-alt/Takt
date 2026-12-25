@@ -6,8 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,6 +82,9 @@ fun WeekCalendarScreen(
     var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
     var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
     var monthOffset by remember { mutableIntStateOf(0) }
+    var dragCreateDayIso by remember { mutableStateOf<String?>(null) }
+    var dragCreateStartMin by remember { mutableIntStateOf(0) }
+    var dragCreateEndMin by remember { mutableIntStateOf(0) }
 
     val weekDays = remember(weekOffset, settings.startDayOfWeek) {
         runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrElse { listOf(todayIso) }
@@ -101,19 +104,21 @@ fun WeekCalendarScreen(
         }
     }
     val weekNum = remember(weekOffset, settings.startDayOfWeek) {
-        TaktDates.weekNumber(weekOffset, settings.startDayOfWeek)
+        runCatching { TaktDates.weekNumber(weekOffset, settings.startDayOfWeek) }.getOrDefault(1)
     }
     val monthHeader = remember(weekOffset, monthOffset, viewMode, settings.startDayOfWeek) {
-        if (viewMode == "MONTH") {
-            val c = TaktDates.todayCalendar().apply {
-                set(Calendar.DAY_OF_MONTH, 1)
-                add(Calendar.MONTH, monthOffset)
+        runCatching {
+            if (viewMode == "MONTH") {
+                val c = TaktDates.todayCalendar().apply {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    add(Calendar.MONTH, monthOffset)
+                }
+                val m = c.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
+                "$m ${c.get(Calendar.YEAR)}"
+            } else {
+                TaktDates.monthShortLabel(weekOffset, settings.startDayOfWeek)
             }
-            val m = c.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
-            "$m ${c.get(Calendar.YEAR)}"
-        } else {
-            TaktDates.monthShortLabel(weekOffset, settings.startDayOfWeek)
-        }
+        }.getOrDefault("Dec")
     }
 
     val allLists = remember(lists, tasks) {
@@ -479,7 +484,14 @@ fun WeekCalendarScreen(
                     // Scrollable 24h grid
                     val hourHeight = 56.dp
                     val scrollState = rememberScrollState()
-                    LaunchedEffect(Unit) { runCatching { scrollState.scrollTo(400) } }
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        runCatching {
+                            if (scrollState.maxValue > 0) {
+                                scrollState.scrollTo(400.coerceAtMost(scrollState.maxValue))
+                            }
+                        }
+                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState)) {
                         Box(modifier = Modifier.fillMaxWidth().height(hourHeight * 24)) {
                             // Hour rows
@@ -514,49 +526,70 @@ fun WeekCalendarScreen(
                                 }
                             }
 
-                            // Long-press & Drag-to-Create live state
+                            // Long-press & Drag-to-Create metrics
                             val density = LocalDensity.current
-                            val hourHeightPx = with(density) { hourHeight.toPx() }
-                            val pxPerMin = hourHeightPx / 60f
-                            var dragCreateDayIso by remember { mutableStateOf<String?>(null) }
-                            var dragCreateStartMin by remember { mutableIntStateOf(0) }
-                            var dragCreateEndMin by remember { mutableIntStateOf(0) }
+                            val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
+                            val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
 
-                            // Long-press + Drag empty slot overlay (sits behind timed task blocks)
-                            Row(modifier = Modifier.matchParentSize().padding(start = 44.dp)) {
+                            // Single unified pointerInput overlay (sits behind timed task blocks)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(hourHeight * 24)
+                                    .padding(start = 44.dp)
+                            ) {
                                 visibleDays.forEach { iso ->
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(hourHeight * 24)
                                             .pointerInput(iso, hourHeightPx) {
-                                                detectTapGestures(
-                                                    onTap = { offset ->
-                                                        val h = ((offset.y / hourHeightPx).toInt()).coerceIn(0, 23)
-                                                        onCreateTaskAt(iso, h * 60)
+                                                val touchSlop = viewConfiguration.touchSlop
+                                                val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                    val downPos = down.position
+                                                    var movedBeforeLongPress = false
+                                                    var releasedAsTap = false
+                                                    withTimeoutOrNull(longPressMs) {
+                                                        while (true) {
+                                                            val event = awaitPointerEvent()
+                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if (!change.pressed) {
+                                                                if (!change.isConsumed) {
+                                                                    releasedAsTap = true
+                                                                }
+                                                                break
+                                                            }
+                                                            val dist = (change.position - downPos).getDistance()
+                                                            if (dist > touchSlop) {
+                                                                movedBeforeLongPress = true
+                                                                break
+                                                            }
+                                                        }
                                                     }
-                                                )
-                                            }
-                                            .pointerInput(iso, hourHeightPx) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = { offset ->
-                                                        val rawMin = ((offset.y / pxPerMin) / 15f).roundToInt() * 15
+                                                    if (releasedAsTap && !movedBeforeLongPress) {
+                                                        val h = ((downPos.y / hourHeightPx).toInt()).coerceIn(0, 23)
+                                                        onCreateTaskAt(iso, h * 60)
+                                                    } else if (!movedBeforeLongPress && !releasedAsTap) {
+                                                        val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
                                                         val sMin = rawMin.coerceIn(0, 1410)
                                                         dragCreateDayIso = iso
                                                         dragCreateStartMin = sMin
                                                         dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
-                                                    },
-                                                    onDrag = { change, _ ->
-                                                        change.consume()
-                                                        val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
-                                                        val clamped = curMin.coerceIn(0, 1440)
-                                                        if (clamped >= dragCreateStartMin + 15) {
-                                                            dragCreateEndMin = clamped
-                                                        } else if (clamped < dragCreateStartMin) {
-                                                            dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                        while (true) {
+                                                            val event = awaitPointerEvent()
+                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                            change.consume()
+                                                            val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
+                                                            val clamped = curMin.coerceIn(0, 1440)
+                                                            if (clamped >= dragCreateStartMin + 15) {
+                                                                dragCreateEndMin = clamped
+                                                            } else if (clamped < dragCreateStartMin) {
+                                                                dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                            }
+                                                            if (!change.pressed) break
                                                         }
-                                                    },
-                                                    onDragEnd = {
                                                         val targetIso = dragCreateDayIso
                                                         val s = dragCreateStartMin
                                                         val dur = (dragCreateEndMin - s).coerceAtLeast(15)
@@ -568,11 +601,8 @@ fun WeekCalendarScreen(
                                                                 onCreateTaskAt(targetIso, s)
                                                             }
                                                         }
-                                                    },
-                                                    onDragCancel = {
-                                                        dragCreateDayIso = null
                                                     }
-                                                )
+                                                }
                                             }
                                     ) {
                                         if (dragCreateDayIso == iso) {
@@ -613,7 +643,7 @@ fun WeekCalendarScreen(
                             }
 
                             // Timed Task Blocks overlay
-                            Row(modifier = Modifier.matchParentSize().padding(start = 44.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth().height(hourHeight * 24).padding(start = 44.dp)) {
                                 visibleDays.forEach { iso ->
                                     val timed = filteredTasks.filter { it.dueDateIso == iso && !it.isAllDay && it.startMinutes != null }
                                     Box(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
