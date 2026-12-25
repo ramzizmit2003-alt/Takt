@@ -1295,7 +1295,6 @@ fun TaktApp(
                 dismissButton = { TextButton(onClick = { showAddFilterDialog = false }) { Text(if (isAr) "إلغاء" else "Cancel") } }
             )
         }
-    }
 
     // --- Quick-Add Date | Duration Sheet ---
     if (showQuickDateSheet) {
@@ -1460,5 +1459,6 @@ fun TaktApp(
             },
             dismissButton = { TextButton(onClick = { showMultiTagsDialog = false }) { Text("CANCEL") } }
         )
+    }
     }
 }
