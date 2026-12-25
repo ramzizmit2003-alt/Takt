@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -671,6 +672,7 @@ fun TaktApp(
 
                                 // Rich Floating Quick-Add Bar (TickTick-parity: auto-focus, Date|Duration, Priority menu, #/~ vertical autocomplete, ... menu)
                                 if (showQuickAddBar) {
+                                    BackHandler(enabled = true) { showQuickAddBar = false }
                                     LaunchedEffect(Unit) {
                                         kotlinx.coroutines.delay(80)
                                         try { quickFocusRequester.requestFocus() } catch (_: Exception) {}
@@ -699,6 +701,16 @@ fun TaktApp(
                                     }
 
                                     Column(modifier = Modifier.fillMaxWidth().imePadding()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(120.dp)
+                                                .background(Color.Black.copy(alpha = 0.01f))
+                                                .clickable(
+                                                    indication = null,
+                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                                                ) { showQuickAddBar = false }
+                                        )
                                         // Vertical # Tag Autocomplete popup above bar
                                         if (tagSuggestions.isNotEmpty()) {
                                             Surface(
@@ -1036,10 +1048,17 @@ fun TaktApp(
                         AppTab.WEEK -> WeekCalendarScreen(
                             tasks = state.tasks,
                             settings = state.settings,
+                            lists = state.lists,
+                            listMetas = state.listMetas,
+                            folders = state.folders,
                             onCreateTaskAt = { iso, startMin ->
                                 editorTask = TaskItem(title = "", dueDateIso = iso, isAllDay = false, startMinutes = startMin, durationMinutes = 60) to true
                             },
-                            onUpdateTask = { upd -> persist(state.copy(tasks = state.tasks.map { if (it.id == upd.id) upd else it })) },
+                            onUpdateTask = { upd ->
+                                val exists = state.tasks.any { it.id == upd.id }
+                                val nextTasks = if (exists) state.tasks.map { if (it.id == upd.id) upd else it } else state.tasks + upd
+                                persist(state.copy(tasks = nextTasks))
+                            },
                             onDeleteTask = { del -> persist(state.copy(tasks = state.tasks.filterNot { it.id == del.id })) },
                             onDuplicateTask = { src ->
                                 persist(state.copy(tasks = state.tasks + src.copy(id = java.util.UUID.randomUUID().toString())))
