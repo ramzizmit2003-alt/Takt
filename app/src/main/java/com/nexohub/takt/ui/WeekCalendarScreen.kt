@@ -79,7 +79,7 @@ fun WeekCalendarScreen(
     var monthOffset by remember { mutableIntStateOf(0) }
 
     val weekDays = remember(weekOffset, settings.startDayOfWeek) {
-        TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek)
+        runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrElse { listOf(todayIso) }
     }
     val visibleDays = remember(viewMode, weekDays, selectedDayIso) {
         when (viewMode) {
@@ -159,15 +159,21 @@ fun WeekCalendarScreen(
                         .background(TaktPurple.copy(alpha = 0.16f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+                IconButton(onClick = { weekOffset-- }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.ChevronLeft, contentDescription = "Prev week", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = { weekOffset++ }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Next week", modifier = Modifier.size(18.dp))
+                }
                 Spacer(Modifier.weight(1f))
                 // Arrange Tasks toggle
                 IconButton(onClick = { showArrangeDrawer = true }) {
-                    Icon(Icons.Default.ViewList, contentDescription = "Arrange Tasks", tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
+                    Icon(Icons.Default.FormatListBulleted, contentDescription = "Arrange Tasks", tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
                 }
                 // View Switcher (List / Month / Day / 3 Day / Week)
                 Box {
                     IconButton(onClick = { showViewMenu = true }) {
-                        Icon(Icons.Default.CalendarViewWeek, contentDescription = "View Mode")
+                        Icon(Icons.Default.DateRange, contentDescription = "View Mode")
                     }
                     DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
                         listOf(
@@ -341,21 +347,11 @@ fun WeekCalendarScreen(
                 }
             } else {
                 // --- WEEK / 3 DAY / DAY TIMELINE VIEW (with horizontal swipe) ---
-                var dragAccum by remember { mutableFloatStateOf(0f) }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .pointerInput(viewMode, weekOffset) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (dragAccum > 110f) weekOffset--
-                                    else if (dragAccum < -110f) weekOffset++
-                                    dragAccum = 0f
-                                },
-                                onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount }
-                            )
-                        }
+
                 ) {
                     // Weekday Header Strip
                     Row(modifier = Modifier.fillMaxWidth().padding(start = 44.dp, end = 4.dp, bottom = 4.dp)) {
@@ -439,7 +435,8 @@ fun WeekCalendarScreen(
 
                     // Scrollable 24h grid
                     val hourHeight = 56.dp
-                    val scrollState = rememberScrollState(initial = 400)
+                    val scrollState = rememberScrollState()
+                    LaunchedEffect(Unit) { runCatching { scrollState.scrollTo(400) } }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState)) {
                         Box(modifier = Modifier.fillMaxWidth().height(hourHeight * 24)) {
                             // Hour rows
@@ -467,7 +464,7 @@ fun WeekCalendarScreen(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .fillMaxHeight()
+                                                .height(hourHeight)
                                                 .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                                                 .clickable { onCreateTaskAt(iso, h * 60) }
                                         )
@@ -476,10 +473,10 @@ fun WeekCalendarScreen(
                             }
 
                             // Timed Task Blocks overlay
-                            Row(modifier = Modifier.fillMaxSize().padding(start = 44.dp)) {
+                            Row(modifier = Modifier.matchParentSize().padding(start = 44.dp)) {
                                 visibleDays.forEach { iso ->
                                     val timed = filteredTasks.filter { it.dueDateIso == iso && !it.isAllDay && it.startMinutes != null }
-                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    Box(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
                                         timed.forEach { t ->
                                             val start = (t.startMinutes ?: 0).coerceIn(0, 1425)
                                             val dur = t.durationMinutes.coerceIn(15, 720)
@@ -557,7 +554,7 @@ fun WeekCalendarScreen(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .fillMaxWidth(0.72f)
+                    .width(290.dp)
             ) {
                 Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

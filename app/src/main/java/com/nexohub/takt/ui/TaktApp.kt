@@ -30,6 +30,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.sp
 import android.content.Intent
 import android.widget.Toast
@@ -587,8 +591,45 @@ fun TaktApp(
                                     }
                                 }
 
+                                var isRefreshing by remember { mutableStateOf(false) }
+                                var pullDistancePx by remember { mutableFloatStateOf(0f) }
+                                val pullConnection = remember {
+                                    object : NestedScrollConnection {
+                                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                                            if (pullDistancePx > 0f && available.y < 0f) {
+                                                val consume = (-available.y).coerceAtMost(pullDistancePx)
+                                                pullDistancePx -= consume
+                                                return Offset(0f, -consume)
+                                            }
+                                            return Offset.Zero
+                                        }
+                                        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                                            if (source == NestedScrollSource.Drag && available.y > 0f && !isRefreshing) {
+                                                pullDistancePx = (pullDistancePx + available.y * 0.5f).coerceIn(0f, 180f)
+                                                return Offset(0f, available.y)
+                                            }
+                                            return Offset.Zero
+                                        }
+                                        override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                                            if (pullDistancePx >= 110f && !isRefreshing) {
+                                                isRefreshing = true
+                                                pullDistancePx = 0f
+                                                scope.launch {
+                                                    kotlinx.coroutines.delay(550)
+                                                    state = repo.loadState()
+                                                    onStateSaved()
+                                                    isRefreshing = false
+                                                }
+                                            } else {
+                                                pullDistancePx = 0f
+                                            }
+                                            return androidx.compose.ui.unit.Velocity.Zero
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(pullConnection)) {
                                 LazyColumn(
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -669,6 +710,26 @@ fun TaktApp(
                                         }
                                     }
                                 }
+
+                                if (isRefreshing || pullDistancePx > 12f) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        tonalElevation = 6.dp,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = if (isRefreshing) 10.dp else (pullDistancePx / 12f).coerceIn(2f, 22f).dp)
+                                    ) {
+                                        Box(modifier = Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.5.dp,
+                                                color = TaktPurple
+                                            )
+                                        }
+                                    }
+                                }
+                                } // end Pull-to-Refresh Box
 
                                 // Rich Floating Quick-Add Bar (TickTick-parity: auto-focus, Date|Duration, Priority menu, #/~ vertical autocomplete, ... menu)
                                 if (showQuickAddBar) {
