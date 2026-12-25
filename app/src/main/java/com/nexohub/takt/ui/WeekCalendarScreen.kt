@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,24 +23,31 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private fun calPriorityColor(p: TaskPriority): Color = when (p) {
     TaskPriority.HIGH -> Color(0xFFEF4444)
@@ -46,6 +55,52 @@ private fun calPriorityColor(p: TaskPriority): Color = when (p) {
     TaskPriority.LOW -> Color(0xFF3B82F6)
     TaskPriority.NONE -> TaktPurple
 }
+
+private fun dynamicListHeaderLabel(selectedIso: String, todayIso: String, isAr: Boolean): String {
+    val diff = TaktDates.daysUntil(selectedIso) ?: 0
+    val cal = TaktDates.fromIso(selectedIso) ?: TaktDates.todayCalendar()
+    val monthShort = cal.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
+    val dayWord = when (diff) {
+        0 -> if (isAr) "اليوم" else "Today"
+        -1 -> if (isAr) "أمس" else "Yesterday"
+        1 -> if (isAr) "غداً" else "Tomorrow"
+        in 2..6 -> (if (isAr) "" else "Next ") + TaktDates.shortDayName(selectedIso)
+        else -> TaktDates.shortDayName(selectedIso)
+    }
+    return "$monthShort, $dayWord"
+}
+
+private fun smartMonthYearLabel(weekOffset: Int, monthOffset: Int, viewMode: String, startDayOfWeek: Int): String {
+    return runCatching {
+        val currentYear = TaktDates.todayCalendar().get(Calendar.YEAR)
+        val c = if (viewMode == "MONTH") {
+            TaktDates.todayCalendar().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                add(Calendar.MONTH, monthOffset)
+            }
+        } else {
+            TaktDates.startOfWeek(weekOffset, startDayOfWeek).apply {
+                add(Calendar.DAY_OF_MONTH, 3)
+            }
+        }
+        val m = c.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
+        val y = c.get(Calendar.YEAR)
+        if (y == currentYear) m else "$m $y"
+    }.getOrDefault("Dec")
+}
+
+private data class PendingTimeEdit(
+    val task: TaskItem,
+    val newDateIso: String,
+    val newStartMin: Int,
+    val newDurationMin: Int
+)
+
+private data class QuickAddDraft(
+    val dateIso: String,
+    val startMin: Int,
+    val durationMin: Int
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -63,11 +118,13 @@ fun WeekCalendarScreen(
     folders: List<FolderMeta> = emptyList()
 ) {
     val ctx = LocalContext.current
+    val density = LocalDensity.current
     val isAr = settings.language == "ar"
     val is24h = is24HourEffective(ctx, settings.timeFormat)
     val todayIso = TaktDates.todayIso()
 
     var weekOffset by remember { mutableIntStateOf(0) }
+    var monthOffset by remember { mutableIntStateOf(0) }
     var selectedDayIso by remember { mutableStateOf(todayIso) }
     var viewMode by remember { mutableStateOf("WEEK") } // LIST, MONTH, DAY, 3DAY, WEEK
     var showViewStrip by remember { mutableStateOf(false) }
@@ -75,16 +132,52 @@ fun WeekCalendarScreen(
     var showArrangeDrawer by remember { mutableStateOf(false) }
     var arrangeTab by remember { mutableIntStateOf(0) } // 0=List, 1=Priority
     var showFilterListsDialog by remember { mutableStateOf(false) }
-    var selectedListFilters by remember { mutableStateOf(setOf<String>()) } // empty = All
-    var showCompletedInCal by remember { mutableStateOf(false) }
-    var actionTask by remember { mutableStateOf<TaskItem?>(null) }
-    var arrangeScheduleTask by remember { mutableStateOf<TaskItem?>(null) }
-    var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
-    var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
-    var monthOffset by remember { mutableIntStateOf(0) }
+    var selectedListFilters by remember { mutableStateOf(setOf<String>()) }
+    var showCompletedInCal by remember { mutableStateOf(true) }
+    var completedListExpanded by remember { mutableStateOf(true) }
+
+    // Non-blocking selected task (shows floating Done | Duplicate | Delete pill + resize handles)
+    var selectedTaskId by remember { mutableStateOf<String?>(null) }
+
+    // Live drag / resize state for existing tasks
+    var activeEditTaskId by remember { mutableStateOf<String?>(null) }
+    var editDraftDateIso by remember { mutableStateOf("") }
+    var editDraftStartMin by remember { mutableIntStateOf(0) }
+    var editDraftDurationMin by remember { mutableIntStateOf(60) }
+    var pendingRecurringEdit by remember { mutableStateOf<PendingTimeEdit?>(null) }
+
+    // Long-press & drag on empty grid slot state
     var dragCreateDayIso by remember { mutableStateOf<String?>(null) }
     var dragCreateStartMin by remember { mutableIntStateOf(0) }
     var dragCreateEndMin by remember { mutableIntStateOf(0) }
+
+    // Compact Quick-Add bottom bar after dragging empty slot
+    var quickAddDraft by remember { mutableStateOf<QuickAddDraft?>(null) }
+
+    // Drag-and-drop directly from Arrange Tasks drawer
+    var arrangeDraggingTask by remember { mutableStateOf<TaskItem?>(null) }
+    var arrangeDragRootPos by remember { mutableStateOf(Offset.Zero) }
+    var arrangeDragPreviewIso by remember { mutableStateOf<String?>(null) }
+    var arrangeDragPreviewMin by remember { mutableIntStateOf(9 * 60) }
+    var arrangeDragOverCancel by remember { mutableStateOf(false) }
+    var reopenArrangeAfterDrop by remember { mutableStateOf(false) }
+
+    // Grid & Cancel FAB geometry in root coords for Arrange drag-and-drop
+    var gridRootPos by remember { mutableStateOf(Offset.Zero) }
+    var gridRootSize by remember { mutableStateOf(IntSize.Zero) }
+    var cancelFabRootPos by remember { mutableStateOf(Offset.Zero) }
+    var cancelFabRootSize by remember { mutableStateOf(IntSize.Zero) }
+
+    // Dialogs & Undo
+    var arrangeScheduleTask by remember { mutableStateOf<TaskItem?>(null) }
+    var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
+    var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
+
+    val hourHeight = 56.dp
+    val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
+    val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
+    val timeAxisWidth = 48.dp
+    val timeAxisWidthPx = with(density) { timeAxisWidth.toPx() }
 
     val weekDays = remember(weekOffset, settings.startDayOfWeek) {
         runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrElse { listOf(todayIso) }
@@ -106,19 +199,17 @@ fun WeekCalendarScreen(
     val weekNum = remember(weekOffset, settings.startDayOfWeek) {
         runCatching { TaktDates.weekNumber(weekOffset, settings.startDayOfWeek) }.getOrDefault(1)
     }
-    val monthHeader = remember(weekOffset, monthOffset, viewMode, settings.startDayOfWeek) {
-        runCatching {
-            if (viewMode == "MONTH") {
-                val c = TaktDates.todayCalendar().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, monthOffset)
-                }
-                val m = c.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: "Dec"
-                "$m ${c.get(Calendar.YEAR)}"
-            } else {
-                TaktDates.monthShortLabel(weekOffset, settings.startDayOfWeek)
-            }
-        }.getOrDefault("Dec")
+    val headerLabel = remember(weekOffset, monthOffset, viewMode, selectedDayIso, settings.startDayOfWeek, isAr) {
+        if (viewMode == "LIST") {
+            runCatching { dynamicListHeaderLabel(selectedDayIso, todayIso, isAr) }.getOrDefault("Dec, Today")
+        } else {
+            smartMonthYearLabel(weekOffset, monthOffset, viewMode, settings.startDayOfWeek)
+        }
+    }
+    val isAwayFromToday = when (viewMode) {
+        "MONTH" -> monthOffset != 0
+        "LIST" -> selectedDayIso != todayIso || weekOffset != 0
+        else -> weekOffset != 0
     }
 
     val allLists = remember(lists, tasks) {
@@ -130,8 +221,38 @@ fun WeekCalendarScreen(
                 (selectedListFilters.isEmpty() || t.listName in selectedListFilters)
         }
     }
+    val unscheduledTasks = remember(tasks, selectedListFilters) {
+        tasks.filter { t ->
+            !t.completed && !t.wontDo &&
+                (t.startMinutes == null || t.dueDateIso.isBlank()) &&
+                (selectedListFilters.isEmpty() || t.listName in selectedListFilters)
+        }
+    }
+
+    // Active highlight times on the left time axis
+    val axisHighlightTimes: List<Int> = remember(
+        activeEditTaskId, editDraftStartMin, editDraftDurationMin,
+        dragCreateDayIso, dragCreateStartMin, dragCreateEndMin,
+        arrangeDraggingTask, arrangeDragPreviewMin
+    ) {
+        when {
+            activeEditTaskId != null -> listOf(
+                editDraftStartMin.coerceIn(0, 1439),
+                (editDraftStartMin + editDraftDurationMin).coerceIn(0, 1439)
+            )
+            dragCreateDayIso != null -> listOf(
+                dragCreateStartMin.coerceIn(0, 1439),
+                dragCreateEndMin.coerceIn(0, 1439)
+            )
+            arrangeDraggingTask != null -> listOf(
+                arrangeDragPreviewMin.coerceIn(0, 1439)
+            )
+            else -> emptyList()
+        }
+    }
 
     val handleDeleteRequest: (TaskItem) -> Unit = { t ->
+        selectedTaskId = null
         if (t.repeatRule != RepeatRule.NONE) {
             recurringDeleteTask = t
         } else {
@@ -140,38 +261,138 @@ fun WeekCalendarScreen(
         }
     }
 
+    val commitTimeEdit: (TaskItem, String, Int, Int) -> Unit = { t, dateIso, startMin, durMin ->
+        val safeStart = startMin.coerceIn(0, 1425)
+        val safeDur = durMin.coerceIn(15, 720)
+        if (t.repeatRule != RepeatRule.NONE && (dateIso != t.dueDateIso || safeStart != t.startMinutes || safeDur != t.durationMinutes)) {
+            pendingRecurringEdit = PendingTimeEdit(t, dateIso, safeStart, safeDur)
+        } else {
+            onUpdateTask(t.copy(dueDateIso = dateIso, isAllDay = false, startMinutes = safeStart, durationMinutes = safeDur))
+        }
+    }
+
+    val jumpToToday: () -> Unit = {
+        weekOffset = 0
+        monthOffset = 0
+        selectedDayIso = todayIso
+        selectedTaskId = null
+    }
+
+    val swipeModifier = Modifier.pointerInput(viewMode) {
+        var accumulated = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { accumulated = 0f },
+            onHorizontalDrag = { _, dragAmount ->
+                if (activeEditTaskId == null && dragCreateDayIso == null && arrangeDraggingTask == null) {
+                    accumulated += dragAmount
+                }
+            },
+            onDragEnd = {
+                if (activeEditTaskId == null && dragCreateDayIso == null && arrangeDraggingTask == null) {
+                    val threshold = 70f
+                    if (accumulated < -threshold) {
+                        if (viewMode == "MONTH") monthOffset++ else weekOffset++
+                        selectedTaskId = null
+                    } else if (accumulated > threshold) {
+                        if (viewMode == "MONTH") monthOffset-- else weekOffset--
+                        selectedTaskId = null
+                    }
+                }
+                accumulated = 0f
+            },
+            onDragCancel = { accumulated = 0f }
+        )
+    }
+
+    fun updateArrangeDragTarget(rootPos: Offset) {
+        arrangeDragRootPos = rootPos
+        // Check cancel zone (bottom-right FAB)
+        val inCancel = cancelFabRootSize.width > 0 &&
+            rootPos.x >= cancelFabRootPos.x - 24f &&
+            rootPos.x <= cancelFabRootPos.x + cancelFabRootSize.width + 24f &&
+            rootPos.y >= cancelFabRootPos.y - 24f &&
+            rootPos.y <= cancelFabRootPos.y + cancelFabRootSize.height + 24f
+        arrangeDragOverCancel = inCancel
+
+        if (!inCancel && gridRootSize.width > 0 && visibleDays.isNotEmpty()) {
+            val relX = (rootPos.x - gridRootPos.x - timeAxisWidthPx).coerceAtLeast(0f)
+            val colsWidth = (gridRootSize.width - timeAxisWidthPx).coerceAtLeast(1f)
+            val colW = colsWidth / visibleDays.size.toFloat()
+            val colIdx = (relX / colW).toInt().coerceIn(0, visibleDays.lastIndex)
+            arrangeDragPreviewIso = visibleDays[colIdx]
+            val relY = (rootPos.y - gridRootPos.y).coerceIn(0f, hourHeightPx * 24f)
+            val rawMin = ((relY / pxPerMin) / 15f).roundToInt() * 15
+            arrangeDragPreviewMin = rawMin.coerceIn(0, 1410)
+        }
+    }
+
+    fun finishArrangeDrag() {
+        val dragging = arrangeDraggingTask
+        val targetIso = arrangeDragPreviewIso
+        val targetMin = arrangeDragPreviewMin
+        val cancelled = arrangeDragOverCancel
+        arrangeDraggingTask = null
+        arrangeDragOverCancel = false
+        arrangeDragPreviewIso = null
+        if (dragging != null && !cancelled && targetIso != null) {
+            onUpdateTask(
+                dragging.copy(
+                    dueDateIso = targetIso,
+                    isAllDay = false,
+                    startMinutes = targetMin,
+                    durationMinutes = dragging.durationMinutes.coerceIn(30, 720)
+                )
+            )
+        }
+        reopenArrangeAfterDrop = false
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Calendar Bar: Month | Arrange | View Switcher | More
+            // --- Clean Top Calendar Bar (NO ‹ › navigation arrows!) ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    monthHeader,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    modifier = Modifier.clickable {
-                        weekOffset = 0
-                        monthOffset = 0
-                        selectedDayIso = todayIso
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { jumpToToday() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        headerLabel,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        maxLines = 1
+                    )
+                    if (isAwayFromToday) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = TaktPurple.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (isAr) "اليوم" else "Today",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TaktPurpleGlow,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
-                )
-                Spacer(Modifier.width(6.dp))
-                IconButton(onClick = { weekOffset-- }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = "Prev week", modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = { weekOffset++ }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Next week", modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                // Arrange Tasks toggle
                 IconButton(onClick = { showArrangeDrawer = true }) {
-                    Icon(Icons.Default.FormatListBulleted, contentDescription = "Arrange Tasks", tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
+                    Icon(
+                        Icons.Default.FormatListBulleted,
+                        contentDescription = "Arrange Tasks",
+                        tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
+                    )
                 }
-                // Inline TickTick-style View Switcher toggle
                 IconButton(onClick = { showViewStrip = !showViewStrip }) {
                     Icon(
                         Icons.Default.DateRange,
@@ -179,22 +400,25 @@ fun WeekCalendarScreen(
                         tint = if (showViewStrip) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                // More menu
                 Box {
                     IconButton(onClick = { showMoreMenu = true }) {
                         Icon(Icons.Default.MoreVert, contentDescription = "More")
                     }
                     DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text(if (showCompletedInCal) "Hide Completed" else "Show Completed") },
+                            text = { Text(if (isAr) "نطاق العرض" else "Filter View Range") },
+                            onClick = { showMoreMenu = false; showFilterListsDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (showCompletedInCal) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
                             onClick = { showCompletedInCal = !showCompletedInCal; showMoreMenu = false }
                         )
                         DropdownMenuItem(
-                            text = { Text("Arrange Tasks") },
+                            text = { Text(if (isAr) "ترتيب المهام" else "Arrange Tasks") },
                             onClick = { showArrangeDrawer = true; showMoreMenu = false }
                         )
                         DropdownMenuItem(
-                            text = { Text("Share") },
+                            text = { Text(if (isAr) "مشاركة الجدول" else "Share") },
                             onClick = {
                                 showMoreMenu = false
                                 val body = filteredTasks.filter { it.dueDateIso in visibleDays }
@@ -210,6 +434,7 @@ fun WeekCalendarScreen(
                 }
             }
 
+            // --- Inline TickTick-style View Switcher ---
             if (showViewStrip) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -238,6 +463,7 @@ fun WeekCalendarScreen(
                                     .clickable {
                                         viewMode = key
                                         showViewStrip = false
+                                        selectedTaskId = null
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
@@ -261,7 +487,7 @@ fun WeekCalendarScreen(
             }
 
             if (viewMode == "MONTH") {
-                // --- MONTH VIEW ---
+                // --- MONTH VIEW (swipe horizontally to change month, no arrows needed) ---
                 val mCal = remember(monthOffset) {
                     TaktDates.todayCalendar().apply {
                         set(Calendar.DAY_OF_MONTH, 1)
@@ -270,130 +496,72 @@ fun WeekCalendarScreen(
                 }
                 val daysInMonth = mCal.getActualMaximum(Calendar.DAY_OF_MONTH)
                 val firstDow = (mCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { monthOffset-- }) { Icon(Icons.Default.ChevronLeft, null) }
-                    Text(monthHeader, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = { monthOffset++ }) { Icon(Icons.Default.ChevronRight, null) }
-                }
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                    listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach {
-                        Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                val rows = (firstDow + daysInMonth + 6) / 7
-                Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (r in 0 until rows) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            for (c in 0 until 7) {
-                                val d = r * 7 + c - firstDow + 1
-                                if (d in 1..daysInMonth) {
-                                    val iso = TaktDates.toIso((mCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, d) })
-                                    val dayTasks = filteredTasks.filter { it.dueDateIso == iso }
-                                    val isToday = iso == todayIso
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(78.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isToday) TaktPurple.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
-                                            .clickable { selectedDayIso = iso; onCreateTaskAt(iso, 9 * 60) }
-                                            .padding(4.dp)
-                                    ) {
-                                        Text("$d", fontSize = 11.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
-                                        dayTasks.take(2).forEach { dt ->
-                                            Text(
-                                                dt.title,
-                                                fontSize = 9.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                color = Color.White,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(top = 2.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(calPriorityColor(dt.priority))
-                                                    .clickable { onEditTask(dt) }
-                                                    .padding(horizontal = 3.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                        if (dayTasks.size > 2) {
-                                            Text("+${dayTasks.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
-                                        }
-                                    }
-                                } else {
-                                    Spacer(Modifier.weight(1f).height(78.dp))
-                                }
-                            }
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier)) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+                        listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach {
+                            Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                }
-            } else if (viewMode == "LIST") {
-                // --- AGENDA LIST VIEW ---
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val safeDays = weekDays.ifEmpty { listOf(todayIso) }
-                    safeDays.forEach { iso ->
-                        val dayTasks = filteredTasks.filter { it.dueDateIso == iso }.sortedBy { it.startMinutes ?: 9999 }
-                        if (dayTasks.isNotEmpty() || iso == todayIso) {
-                            item(key = "hdr_$iso") {
-                                Text(
-                                    "${TaktDates.shortDayName(iso)} ${TaktDates.dayNumber(iso)} • ${TaktDates.friendlyDateLabel(iso, isAr)}",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = if (iso == todayIso) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 8.dp)
-                                )
-                            }
-                            items(dayTasks, key = { "li_${iso}_${it.id}" }) { t ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .combinedClickable(
-                                            onClick = { onEditTask(t) },
-                                            onLongClick = { actionTask = t }
-                                        )
-                                ) {
-                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.width(4.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(calPriorityColor(t.priority)))
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            t.title,
-                                            modifier = Modifier.weight(1f),
-                                            textDecoration = if (t.completed) TextDecoration.LineThrough else null,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (t.startMinutes != null) {
-                                            Text(formatCompactTime(t.startMinutes, is24h), fontSize = 11.sp, color = TaktPurpleGlow)
+                    val rows = (firstDow + daysInMonth + 6) / 7
+                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (r in 0 until rows) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (c in 0 until 7) {
+                                    val d = r * 7 + c - firstDow + 1
+                                    if (d in 1..daysInMonth) {
+                                        val iso = TaktDates.toIso((mCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, d) })
+                                        val dayTasks = filteredTasks.filter { it.dueDateIso == iso }
+                                        val isToday = iso == todayIso
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(78.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isToday) TaktPurple.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
+                                                .clickable { selectedDayIso = iso; quickAddDraft = QuickAddDraft(iso, 9 * 60, 60) }
+                                                .padding(4.dp)
+                                        ) {
+                                            Text("$d", fontSize = 11.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
+                                            dayTasks.take(2).forEach { dt ->
+                                                Text(
+                                                    dt.title,
+                                                    fontSize = 9.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = Color.White,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 2.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(calPriorityColor(dt.priority))
+                                                        .clickable { onEditTask(dt) }
+                                                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            if (dayTasks.size > 2) {
+                                                Text("+${dayTasks.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
+                                            }
                                         }
+                                    } else {
+                                        Spacer(Modifier.weight(1f).height(78.dp))
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
             } else {
-                // --- WEEK / 3 DAY / DAY TIMELINE VIEW (with horizontal swipe) ---
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-
-                ) {
-                    // Weekday Header Strip
+                // --- PINNED WEEK STRIP (Shared across LIST, DAY, 3DAY, WEEK!) ---
+                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(swipeModifier)
+                            .padding(end = 4.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            modifier = Modifier.width(44.dp),
+                            modifier = Modifier.width(timeAxisWidth),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -403,13 +571,14 @@ fun WeekCalendarScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        visibleDays.forEach { iso ->
+                        val headerDays = if (viewMode == "LIST") weekDays else visibleDays
+                        headerDays.forEach { iso ->
                             val isToday = iso == todayIso
                             val isSel = iso == selectedDayIso
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { selectedDayIso = iso },
+                                    .clickable { selectedDayIso = iso; selectedTaskId = null },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
@@ -420,12 +589,13 @@ fun WeekCalendarScreen(
                                 Spacer(Modifier.height(2.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(30.dp)
                                         .clip(CircleShape)
                                         .background(
                                             when {
-                                                isToday -> TaktPurple
-                                                isSel -> TaktPurple.copy(alpha = 0.25f)
+                                                isToday && isSel -> TaktPurple
+                                                isToday -> TaktPurple.copy(alpha = 0.85f)
+                                                isSel -> TaktPurple.copy(alpha = 0.28f)
                                                 else -> Color.Transparent
                                             }
                                         ),
@@ -442,249 +612,612 @@ fun WeekCalendarScreen(
                         }
                     }
 
-                    // All-day Tasks Strip
-                    val allDayAny = visibleDays.any { iso -> filteredTasks.any { it.dueDateIso == iso && it.isAllDay } }
-                    if (allDayAny) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
-                                .padding(start = 44.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            visibleDays.forEach { iso ->
-                                val ad = filteredTasks.filter { it.dueDateIso == iso && it.isAllDay }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    ad.take(2).forEach { t ->
-                                        Text(
-                                            t.title,
-                                            fontSize = 9.sp,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(calPriorityColor(t.priority))
-                                                .combinedClickable(
-                                                    onClick = { onEditTask(t) },
-                                                    onLongClick = { actionTask = t }
-                                                )
-                                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    if (ad.size > 2) {
-                                        Text("+${ad.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
-                                    }
-                                }
-                            }
+                    if (viewMode == "LIST") {
+                        // --- UPGRADED TICKTICK-STYLE LIST VIEW ---
+                        val dayAll = tasks.filter {
+                            it.dueDateIso == selectedDayIso &&
+                                !it.wontDo &&
+                                (selectedListFilters.isEmpty() || it.listName in selectedListFilters)
+                        }.sortedBy { it.startMinutes ?: 9999 }
+                        val activeDayTasks = dayAll.filter { !it.completed }
+                        val completedDayTasks = dayAll.filter { it.completed }
+                        val sectionTitle = when (TaktDates.daysUntil(selectedDayIso)) {
+                            0 -> if (isAr) "اليوم" else "TODAY"
+                            -1 -> if (isAr) "أمس" else "YESTERDAY"
+                            1 -> if (isAr) "غداً" else "TOMORROW"
+                            else -> "${TaktDates.dayNumber(selectedDayIso)} ${TaktDates.shortDayName(selectedDayIso).uppercase(Locale.US)}"
                         }
-                    }
 
-                    // Scrollable 24h grid
-                    val hourHeight = 56.dp
-                    val scrollState = rememberScrollState()
-                    LaunchedEffect(Unit) {
-                        withFrameNanos { }
-                        runCatching {
-                            if (scrollState.maxValue > 0) {
-                                scrollState.scrollTo(400.coerceAtMost(scrollState.maxValue))
-                            }
-                        }
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState)) {
-                        Box(modifier = Modifier.fillMaxWidth().height(hourHeight * 24)) {
-                            // Hour rows
-                            for (h in 0..23) {
-                                val lbl = if (is24h) String.format(Locale.US, "%02d:00", h) else when {
-                                    h == 0 -> "12 AM"
-                                    h < 12 -> "$h AM"
-                                    h == 12 -> "12 PM"
-                                    else -> "${h - 12} PM"
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .offset(y = hourHeight * h)
-                                        .height(hourHeight)
-                                ) {
-                                    Text(
-                                        lbl,
-                                        modifier = Modifier.width(44.dp).padding(end = 4.dp),
-                                        fontSize = 10.sp,
-                                        textAlign = TextAlign.End,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    visibleDays.forEach { iso ->
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(hourHeight)
-                                                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Long-press & Drag-to-Create metrics
-                            val density = LocalDensity.current
-                            val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
-                            val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
-
-                            // Single unified pointerInput overlay (sits behind timed task blocks)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(hourHeight * 24)
-                                    .padding(start = 44.dp)
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier)) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                visibleDays.forEach { iso ->
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(hourHeight * 24)
-                                            .pointerInput(iso, hourHeightPx) {
-                                                val touchSlop = viewConfiguration.touchSlop
-                                                val longPressMs = viewConfiguration.longPressTimeoutMillis
-                                                awaitEachGesture {
-                                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                                    val downPos = down.position
-                                                    var movedBeforeLongPress = false
-                                                    var releasedAsTap = false
-                                                    withTimeoutOrNull(longPressMs) {
-                                                        while (true) {
-                                                            val event = awaitPointerEvent()
-                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                            if (!change.pressed) {
-                                                                if (!change.isConsumed) {
-                                                                    releasedAsTap = true
-                                                                }
-                                                                break
-                                                            }
-                                                            val dist = (change.position - downPos).getDistance()
-                                                            if (dist > touchSlop) {
-                                                                movedBeforeLongPress = true
-                                                                break
-                                                            }
-                                                        }
-                                                    }
-                                                    if (releasedAsTap && !movedBeforeLongPress) {
-                                                        val h = ((downPos.y / hourHeightPx).toInt()).coerceIn(0, 23)
-                                                        onCreateTaskAt(iso, h * 60)
-                                                    } else if (!movedBeforeLongPress && !releasedAsTap) {
-                                                        val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
-                                                        val sMin = rawMin.coerceIn(0, 1410)
-                                                        dragCreateDayIso = iso
-                                                        dragCreateStartMin = sMin
-                                                        dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
-                                                        while (true) {
-                                                            val event = awaitPointerEvent()
-                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                            change.consume()
-                                                            val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
-                                                            val clamped = curMin.coerceIn(0, 1440)
-                                                            if (clamped >= dragCreateStartMin + 15) {
-                                                                dragCreateEndMin = clamped
-                                                            } else if (clamped < dragCreateStartMin) {
-                                                                dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
-                                                            }
-                                                            if (!change.pressed) break
-                                                        }
-                                                        val targetIso = dragCreateDayIso
-                                                        val s = dragCreateStartMin
-                                                        val dur = (dragCreateEndMin - s).coerceAtLeast(15)
-                                                        dragCreateDayIso = null
-                                                        if (targetIso != null) {
-                                                            if (onCreateTaskWithRange != null) {
-                                                                onCreateTaskWithRange(targetIso, s, dur)
-                                                            } else {
-                                                                onCreateTaskAt(targetIso, s)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    ) {
-                                        if (dragCreateDayIso == iso) {
-                                            val s = dragCreateStartMin.coerceIn(0, 1425)
-                                            val dur = (dragCreateEndMin - s).coerceAtLeast(15)
-                                            val topDp = hourHeight * (s / 60f)
-                                            val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(28.dp)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 1.dp)
-                                                    .offset(y = topDp)
-                                                    .height(hDp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(TaktPurple.copy(alpha = 0.85f))
-                                                    .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            ) {
-                                                Column {
-                                                    Text(
-                                                        if (isAr) "إضافة مهمة" else "Add a task",
-                                                        color = Color.White,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1
+                                if (activeDayTasks.isNotEmpty()) {
+                                    item(key = "sec_active_$selectedDayIso") {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                                Text(
+                                                    sectionTitle,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                                )
+                                                activeDayTasks.forEachIndexed { idx, t ->
+                                                    ListDayTaskRow(
+                                                        task = t,
+                                                        is24h = is24h,
+                                                        onToggleDone = { onUpdateTask(t.copy(completed = !t.completed)) },
+                                                        onClick = { onEditTask(t) },
+                                                        onLongClick = { handleDeleteRequest(t) }
                                                     )
-                                                    Text(
-                                                        "${formatCompactTime(s, is24h)} - ${formatCompactTime(s + dur, is24h)}",
-                                                        color = Color.White.copy(alpha = 0.9f),
-                                                        fontSize = 8.5.sp,
-                                                        maxLines = 1
-                                                    )
+                                                    if (idx < activeDayTasks.lastIndex) {
+                                                        HorizontalDivider(
+                                                            modifier = Modifier.padding(start = 46.dp, end = 14.dp),
+                                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            // Timed Task Blocks overlay
-                            Row(modifier = Modifier.fillMaxWidth().height(hourHeight * 24).padding(start = 44.dp)) {
+                                if (completedDayTasks.isNotEmpty() && showCompletedInCal) {
+                                    item(key = "sec_done_$selectedDayIso") {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { completedListExpanded = !completedListExpanded }
+                                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        if (isAr) "المكتملة" else "COMPLETED",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Text(
+                                                        "${completedDayTasks.size}",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (completedListExpanded) {
+                                                    completedDayTasks.forEachIndexed { idx, t ->
+                                                        ListDayTaskRow(
+                                                            task = t,
+                                                            is24h = is24h,
+                                                            onToggleDone = { onUpdateTask(t.copy(completed = !t.completed)) },
+                                                            onClick = { onEditTask(t) },
+                                                            onLongClick = { handleDeleteRequest(t) }
+                                                        )
+                                                        if (idx < completedDayTasks.lastIndex) {
+                                                            HorizontalDivider(
+                                                                modifier = Modifier.padding(start = 46.dp, end = 14.dp),
+                                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeDayTasks.isEmpty() && (!showCompletedInCal || completedDayTasks.isEmpty())) {
+                                    item(key = "empty_$selectedDayIso") {
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                if (isAr) "لا توجد مهام لهذا اليوم" else "No tasks for this day",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // --- ALL-DAY TASKS STRIP ---
+                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { it.dueDateIso == iso && it.isAllDay } }
+                        if (allDayAny) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                                    .padding(start = timeAxisWidth, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 visibleDays.forEach { iso ->
-                                    val timed = filteredTasks.filter { it.dueDateIso == iso && !it.isAllDay && it.startMinutes != null }
-                                    Box(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
-                                        timed.forEach { t ->
-                                            val start = (t.startMinutes ?: 0).coerceIn(0, 1425)
-                                            val dur = t.durationMinutes.coerceIn(15, 720)
-                                            val topDp = hourHeight * (start / 60f)
-                                            val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(24.dp)
-                                            Box(
+                                    val ad = filteredTasks.filter { it.dueDateIso == iso && it.isAllDay }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        ad.take(2).forEach { t ->
+                                            Text(
+                                                t.title,
+                                                fontSize = 9.sp,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 1.dp)
-                                                    .offset(y = topDp)
-                                                    .height(hDp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(calPriorityColor(t.priority).copy(alpha = if (t.completed) 0.45f else 0.92f))
-                                                    .combinedClickable(
-                                                        onClick = { onEditTask(t) },
-                                                        onLongClick = { actionTask = t }
-                                                    )
-                                                    .padding(horizontal = 3.dp, vertical = 2.dp)
-                                            ) {
-                                                Column {
-                                                    Text(
-                                                        t.title,
-                                                        color = Color.White,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        textDecoration = if (t.completed) TextDecoration.LineThrough else null
-                                                    )
-                                                    if (dur >= 45) {
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(calPriorityColor(t.priority))
+                                                    .clickable { onEditTask(t) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (ad.size > 2) {
+                                            Text("+${ad.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // --- SCROLLABLE 24H TIMELINE GRID ---
+                        val scrollState = rememberScrollState()
+                        LaunchedEffect(Unit) {
+                            withFrameNanos { }
+                            runCatching {
+                                if (scrollState.maxValue > 0) {
+                                    scrollState.scrollTo(400.coerceAtMost(scrollState.maxValue))
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .then(swipeModifier)
+                                .verticalScroll(scrollState)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(hourHeight * 24)
+                                    .onGloballyPositioned { coords ->
+                                        gridRootPos = coords.positionInRoot()
+                                        gridRootSize = coords.size
+                                    }
+                            ) {
+                                // 1. Hour rows & subtle Today column highlight
+                                for (h in 0..23) {
+                                    val lbl = formatCompactTime(h * 60, is24h)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .offset(y = hourHeight * h)
+                                            .height(hourHeight)
+                                    ) {
+                                        Text(
+                                            lbl,
+                                            modifier = Modifier.width(timeAxisWidth).padding(end = 5.dp),
+                                            fontSize = 10.sp,
+                                            textAlign = TextAlign.End,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        visibleDays.forEach { iso ->
+                                            val isTodayCol = iso == todayIso
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(hourHeight)
+                                                    .background(if (isTodayCol) TaktPurple.copy(alpha = 0.08f) else Color.Transparent)
+                                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f))
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 2. Exact highlighted time labels on the left time axis (during drag/resize/create)
+                                axisHighlightTimes.distinct().forEach { mins ->
+                                    val yDp = (hourHeight * (mins / 60f) - 8.dp).coerceAtLeast(0.dp)
+                                    Text(
+                                        formatCompactTime(mins, is24h),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .offset(y = yDp)
+                                            .width(timeAxisWidth)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(TaktPurple)
+                                            .padding(horizontal = 2.dp, vertical = 1.dp)
+                                    )
+                                }
+
+                                // 3. Unified Tap + Long-press Drag-to-Create empty slot overlay
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(hourHeight * 24)
+                                        .padding(start = timeAxisWidth)
+                                ) {
+                                    visibleDays.forEach { iso ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(hourHeight * 24)
+                                                .pointerInput(iso, hourHeightPx) {
+                                                    val touchSlop = viewConfiguration.touchSlop
+                                                    val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                                    awaitEachGesture {
+                                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                                        val downPos = down.position
+                                                        var movedBeforeLongPress = false
+                                                        var releasedAsTap = false
+                                                        withTimeoutOrNull(longPressMs) {
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                if (!change.pressed) {
+                                                                    if (!change.isConsumed) releasedAsTap = true
+                                                                    break
+                                                                }
+                                                                if ((change.position - downPos).getDistance() > touchSlop) {
+                                                                    movedBeforeLongPress = true
+                                                                    break
+                                                                }
+                                                            }
+                                                        }
+                                                        if (releasedAsTap && !movedBeforeLongPress) {
+                                                            if (selectedTaskId != null) {
+                                                                selectedTaskId = null
+                                                            } else {
+                                                                val h = ((downPos.y / hourHeightPx).toInt()).coerceIn(0, 23)
+                                                                quickAddDraft = QuickAddDraft(iso, h * 60, 60)
+                                                            }
+                                                        } else if (!movedBeforeLongPress && !releasedAsTap) {
+                                                            selectedTaskId = null
+                                                            val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
+                                                            val sMin = rawMin.coerceIn(0, 1410)
+                                                            dragCreateDayIso = iso
+                                                            dragCreateStartMin = sMin
+                                                            dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                change.consume()
+                                                                val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
+                                                                val clamped = curMin.coerceIn(0, 1440)
+                                                                if (clamped >= dragCreateStartMin + 15) {
+                                                                    dragCreateEndMin = clamped
+                                                                } else if (clamped < dragCreateStartMin) {
+                                                                    dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                                }
+                                                                if (!change.pressed) break
+                                                            }
+                                                            val targetIso = dragCreateDayIso
+                                                            val s = dragCreateStartMin
+                                                            val dur = (dragCreateEndMin - s).coerceAtLeast(15)
+                                                            dragCreateDayIso = null
+                                                            if (targetIso != null) {
+                                                                quickAddDraft = QuickAddDraft(targetIso, s, dur)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        ) {
+                                            // Live "Add a task" block during empty-slot drag
+                                            if (dragCreateDayIso == iso) {
+                                                val s = dragCreateStartMin.coerceIn(0, 1425)
+                                                val dur = (dragCreateEndMin - s).coerceAtLeast(15)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 1.dp)
+                                                        .offset(y = hourHeight * (s / 60f))
+                                                        .height((hourHeight * (dur / 60f)).coerceAtLeast(28.dp))
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(TaktPurple.copy(alpha = 0.88f))
+                                                        .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                ) {
+                                                    Column {
                                                         Text(
-                                                            formatCompactTime(start, is24h),
-                                                            color = Color.White.copy(alpha = 0.85f),
-                                                            fontSize = 8.sp,
+                                                            if (isAr) "إضافة مهمة" else "Add a task",
+                                                            color = Color.White,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                        Text(
+                                                            "${formatCompactTime(s, is24h)} - ${formatCompactTime(s + dur, is24h)}",
+                                                            color = Color.White.copy(alpha = 0.9f),
+                                                            fontSize = 8.5.sp,
                                                             maxLines = 1
                                                         )
                                                     }
                                                 }
+                                            }
+
+                                            // Live preview block during Arrange Tasks drag-and-drop
+                                            if (arrangeDraggingTask != null && arrangeDragPreviewIso == iso) {
+                                                val dt = arrangeDraggingTask!!
+                                                val s = arrangeDragPreviewMin.coerceIn(0, 1425)
+                                                val dur = dt.durationMinutes.coerceIn(30, 720)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 1.dp)
+                                                        .offset(y = hourHeight * (s / 60f))
+                                                        .height((hourHeight * (dur / 60f)).coerceAtLeast(28.dp))
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(calPriorityColor(dt.priority).copy(alpha = 0.88f))
+                                                        .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(dt.title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 4. Timed Task Blocks Overlay (with direct drag-to-move & circular top/bottom resize handles!)
+                                val gridColsWidthPx = (gridRootSize.width - timeAxisWidthPx).coerceAtLeast(1f)
+                                val colWidthPx = gridColsWidthPx / visibleDays.size.coerceAtLeast(1).toFloat()
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(hourHeight * 24)
+                                        .padding(start = timeAxisWidth)
+                                ) {
+                                    visibleDays.forEachIndexed { colIdx, iso ->
+                                        val timed = filteredTasks.filter {
+                                            val effDate = if (activeEditTaskId == it.id) editDraftDateIso else it.dueDateIso
+                                            effDate == iso && !it.isAllDay && it.startMinutes != null
+                                        }
+                                        Box(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
+                                            timed.forEach { t ->
+                                                val isEditing = activeEditTaskId == t.id
+                                                val isSelected = selectedTaskId == t.id
+                                                val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
+                                                val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 720)
+                                                val topDp = hourHeight * (start / 60f)
+                                                val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(24.dp)
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 1.dp)
+                                                        .offset(y = topDp)
+                                                        .height(hDp)
+                                                ) {
+                                                    // Main task block body (tap = edit, long-press = select + direct drag move!)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(
+                                                                calPriorityColor(t.priority).copy(
+                                                                    alpha = if (t.completed) 0.45f else if (isEditing || isSelected) 1f else 0.9f
+                                                                )
+                                                            )
+                                                            .then(
+                                                                if (isSelected || isEditing) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+                                                                else Modifier
+                                                            )
+                                                            .pointerInput(t.id, t.startMinutes, t.durationMinutes, t.dueDateIso, colWidthPx, pxPerMin) {
+                                                                val touchSlop = viewConfiguration.touchSlop
+                                                                val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                                                awaitEachGesture {
+                                                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                                                    val downPos = down.position
+                                                                    var movedEarly = false
+                                                                    var releasedAsTap = false
+                                                                    withTimeoutOrNull(longPressMs) {
+                                                                        while (true) {
+                                                                            val event = awaitPointerEvent()
+                                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                            if (!change.pressed) {
+                                                                                if (!change.isConsumed) releasedAsTap = true
+                                                                                break
+                                                                            }
+                                                                            if ((change.position - downPos).getDistance() > touchSlop) {
+                                                                                movedEarly = true
+                                                                                break
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if (releasedAsTap && !movedEarly) {
+                                                                        if (selectedTaskId == t.id) {
+                                                                            onEditTask(t)
+                                                                        } else {
+                                                                            selectedTaskId = t.id
+                                                                        }
+                                                                    } else if (!movedEarly && !releasedAsTap) {
+                                                                        selectedTaskId = t.id
+                                                                        activeEditTaskId = t.id
+                                                                        editDraftDateIso = t.dueDateIso
+                                                                        editDraftStartMin = t.startMinutes ?: 0
+                                                                        editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                        var cumDx = 0f
+                                                                        var cumDy = 0f
+                                                                        while (true) {
+                                                                            val event = awaitPointerEvent()
+                                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                            val delta = change.position - change.previousPosition
+                                                                            cumDx += delta.x
+                                                                            cumDy += delta.y
+                                                                            change.consume()
+                                                                            val newMinRaw = (t.startMinutes ?: 0) + (cumDy / pxPerMin)
+                                                                            val snapped = (newMinRaw / 15f).roundToInt() * 15
+                                                                            editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
+                                                                            val colDelta = (cumDx / colWidthPx).roundToInt()
+                                                                            val newColIdx = (colIdx + colDelta).coerceIn(0, visibleDays.lastIndex)
+                                                                            editDraftDateIso = visibleDays[newColIdx]
+                                                                            if (!change.pressed) break
+                                                                        }
+                                                                        val moved = editDraftDateIso != t.dueDateIso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
+                                                                        val fDate = editDraftDateIso
+                                                                        val fStart = editDraftStartMin
+                                                                        val fDur = editDraftDurationMin
+                                                                        activeEditTaskId = null
+                                                                        if (moved) {
+                                                                            commitTimeEdit(t, fDate, fStart, fDur)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Column {
+                                                            Text(
+                                                                t.title,
+                                                                color = Color.White,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textDecoration = if (t.completed) TextDecoration.LineThrough else null
+                                                            )
+                                                            if (dur >= 45) {
+                                                                Text(
+                                                                    formatCompactTime(start, is24h),
+                                                                    color = Color.White.copy(alpha = 0.85f),
+                                                                    fontSize = 8.sp,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Top Resize Handle (white circle) when selected
+                                                    if (isSelected) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopCenter)
+                                                                .offset(y = (-7).dp)
+                                                                .size(16.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.White)
+                                                                .border(2.dp, TaktPurple, CircleShape)
+                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, pxPerMin) {
+                                                                    var cumDy = 0f
+                                                                    detectDragGestures(
+                                                                        onDragStart = {
+                                                                            cumDy = 0f
+                                                                            activeEditTaskId = t.id
+                                                                            editDraftDateIso = t.dueDateIso
+                                                                            editDraftStartMin = t.startMinutes ?: 0
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                        },
+                                                                        onDrag = { change, dragAmount ->
+                                                                            change.consume()
+                                                                            cumDy += dragAmount.y
+                                                                            val origStart = t.startMinutes ?: 0
+                                                                            val origEnd = origStart + t.durationMinutes.coerceIn(15, 720)
+                                                                            val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
+                                                                            val newStart = (origStart + deltaMin).coerceIn(0, (origEnd - 15).coerceAtLeast(0))
+                                                                            editDraftStartMin = newStart
+                                                                            editDraftDurationMin = (origEnd - newStart).coerceAtLeast(15)
+                                                                        },
+                                                                        onDragEnd = {
+                                                                            val fDate = editDraftDateIso
+                                                                            val fStart = editDraftStartMin
+                                                                            val fDur = editDraftDurationMin
+                                                                            activeEditTaskId = null
+                                                                            commitTimeEdit(t, fDate, fStart, fDur)
+                                                                        },
+                                                                        onDragCancel = { activeEditTaskId = null }
+                                                                    )
+                                                                }
+                                                        )
+                                                        // Bottom Resize Handle (white circle) when selected
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomCenter)
+                                                                .offset(y = 7.dp)
+                                                                .size(16.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.White)
+                                                                .border(2.dp, TaktPurple, CircleShape)
+                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, pxPerMin) {
+                                                                    var cumDy = 0f
+                                                                    detectDragGestures(
+                                                                        onDragStart = {
+                                                                            cumDy = 0f
+                                                                            activeEditTaskId = t.id
+                                                                            editDraftDateIso = t.dueDateIso
+                                                                            editDraftStartMin = t.startMinutes ?: 0
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                        },
+                                                                        onDrag = { change, dragAmount ->
+                                                                            change.consume()
+                                                                            cumDy += dragAmount.y
+                                                                            val origDur = t.durationMinutes.coerceIn(15, 720)
+                                                                            val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
+                                                                            val maxDur = (1440 - editDraftStartMin).coerceAtLeast(15)
+                                                                            editDraftDurationMin = (origDur + deltaMin).coerceIn(15, maxDur)
+                                                                        },
+                                                                        onDragEnd = {
+                                                                            val fDate = editDraftDateIso
+                                                                            val fStart = editDraftStartMin
+                                                                            val fDur = editDraftDurationMin
+                                                                            activeEditTaskId = null
+                                                                            commitTimeEdit(t, fDate, fStart, fDur)
+                                                                        },
+                                                                        onDragCancel = { activeEditTaskId = null }
+                                                                    )
+                                                                }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 5. Non-blocking floating action bar ABOVE selected task (Done | Duplicate | Delete)
+                                val selTask = remember(selectedTaskId, filteredTasks) {
+                                    if (selectedTaskId == null) null else filteredTasks.firstOrNull { it.id == selectedTaskId }
+                                }
+                                if (selTask != null && activeEditTaskId == null) {
+                                    val barY = (hourHeight * ((selTask.startMinutes ?: 0) / 60f) - 46.dp).coerceAtLeast(4.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shadowElevation = 8.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .offset(y = barY)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            TextButton(onClick = { onUpdateTask(selTask.copy(completed = !selTask.completed)); selectedTaskId = null }) {
+                                                Text(if (selTask.completed) "Undo" else "Done", color = TaktPurpleGlow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                            TextButton(onClick = { onDuplicateTask(selTask); selectedTaskId = null }) {
+                                                Text("Duplicate", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+                                            }
+                                            TextButton(onClick = { handleDeleteRequest(selTask) }) {
+                                                Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                             }
                                         }
                                     }
@@ -696,12 +1229,12 @@ fun WeekCalendarScreen(
             }
         }
 
-        // Floating Circular Undo button
+        // --- Floating Circular Undo Button (Bottom-Left) ---
         if (undoDeletedTask != null) {
             SmallFloatingActionButton(
                 onClick = {
                     val prev = undoDeletedTask!!
-                    onUpdateTask(prev) // Note: re-adding handled cleanly by caller or edit
+                    onUpdateTask(prev)
                     undoDeletedTask = null
                 },
                 containerColor = TaktPurple,
@@ -710,14 +1243,191 @@ fun WeekCalendarScreen(
             ) { Icon(Icons.Default.Undo, contentDescription = "Undo") }
         }
 
-        // --- Arrange Tasks Right-Side Drawer Panel ---
-        if (showArrangeDrawer) {
+        // --- Floating Circular + FAB (becomes × cancel target while dragging from Arrange Tasks!) ---
+        FloatingActionButton(
+            onClick = {
+                if (arrangeDraggingTask == null) {
+                    quickAddDraft = QuickAddDraft(selectedDayIso, 9 * 60, 60)
+                }
+            },
+            shape = CircleShape,
+            containerColor = if (arrangeDraggingTask != null) {
+                if (arrangeDragOverCancel) Color(0xFFEF4444) else Color(0xFF2B243D)
+            } else TaktPurple,
+            contentColor = Color.White,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .onGloballyPositioned { coords ->
+                    cancelFabRootPos = coords.positionInRoot()
+                    cancelFabRootSize = coords.size
+                }
+        ) {
+            Icon(
+                if (arrangeDraggingTask != null) Icons.Default.Close else Icons.Default.Add,
+                contentDescription = if (arrangeDraggingTask != null) "Cancel Drag" else "Add Task"
+            )
+        }
+
+        // --- Floating Drag Ghost Badge while dragging from Arrange Tasks ---
+        if (arrangeDraggingTask != null) {
+            val dt = arrangeDraggingTask!!
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (arrangeDragRootPos.x - 80f).roundToInt(),
+                            (arrangeDragRootPos.y - 40f).roundToInt()
+                        )
+                    }
+                    .shadow(8.dp, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(calPriorityColor(dt.priority))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "${dt.title} • ${formatCompactTime(arrangeDragPreviewMin, is24h)}",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // --- Compact Bottom Quick-Add Bar (after tapping/dragging empty slot or FAB) ---
+        if (quickAddDraft != null) {
+            val draft = quickAddDraft!!
+            var qaTitle by remember(draft) { mutableStateOf("") }
+            var qaDesc by remember(draft) { mutableStateOf("") }
+            var qaPriority by remember(draft) { mutableStateOf(TaskPriority.NONE) }
+            var qaList by remember(draft) { mutableStateOf("Inbox") }
+            var showPriMenu by remember { mutableStateOf(false) }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.4f))
-                    .clickable { showArrangeDrawer = false }
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .clickable { quickAddDraft = null }
             )
+            Surface(
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clickable(enabled = false) {}
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = qaTitle,
+                        onValueChange = { qaTitle = it },
+                        placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = qaDesc,
+                        onValueChange = { qaDesc = it },
+                        placeholder = { Text(if (isAr) "وصف (اختياري)" else "Description") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = TaktPurple.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.clickable {
+                                val t = TaskItem(
+                                    title = qaTitle.trim(),
+                                    description = qaDesc.trim(),
+                                    listName = qaList,
+                                    priority = qaPriority,
+                                    dueDateIso = draft.dateIso,
+                                    isAllDay = false,
+                                    startMinutes = draft.startMin,
+                                    durationMinutes = draft.durationMin
+                                )
+                                quickAddDraft = null
+                                onEditTask(t)
+                            }
+                        ) {
+                            Text(
+                                "${TaktDates.shortDayName(draft.dateIso)} ${TaktDates.dayNumber(draft.dateIso)}, ${formatCompactTime(draft.startMin, is24h)} - ${formatCompactTime(draft.startMin + draft.durationMin, is24h)}",
+                                color = TaktPurpleGlow,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showPriMenu = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Flag, contentDescription = "Priority", tint = if (qaPriority == TaskPriority.NONE) MaterialTheme.colorScheme.onSurfaceVariant else calPriorityColor(qaPriority), modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = showPriMenu, onDismissRequest = { showPriMenu = false }) {
+                                listOf(TaskPriority.HIGH to "High", TaskPriority.MEDIUM to "Medium", TaskPriority.LOW to "Low", TaskPriority.NONE to "None").forEach { (p, lbl) ->
+                                    DropdownMenuItem(text = { Text(lbl) }, onClick = { qaPriority = p; showPriMenu = false })
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (onCreateTaskWithRange != null) onCreateTaskWithRange(draft.dateIso, draft.startMin, draft.durationMin)
+                                else onCreateTaskAt(draft.dateIso, draft.startMin)
+                                quickAddDraft = null
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor", modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        FloatingActionButton(
+                            onClick = {
+                                val title = qaTitle.trim()
+                                if (title.isNotEmpty()) {
+                                    onUpdateTask(
+                                        TaskItem(
+                                            title = title,
+                                            description = qaDesc.trim(),
+                                            listName = qaList,
+                                            priority = qaPriority,
+                                            dueDateIso = draft.dateIso,
+                                            isAllDay = false,
+                                            startMinutes = draft.startMin,
+                                            durationMinutes = draft.durationMin
+                                        )
+                                    )
+                                }
+                                quickAddDraft = null
+                            },
+                            shape = CircleShape,
+                            containerColor = TaktPurple,
+                            contentColor = Color.White,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "Save", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Arrange Tasks Right-Side Drawer Panel (Unscheduled Only + Direct Drag-and-Drop!) ---
+        if (showArrangeDrawer) {
+            val isDraggingOut = arrangeDraggingTask != null
+            if (!isDraggingOut) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.4f))
+                        .clickable { showArrangeDrawer = false }
+                )
+            }
             Surface(
                 tonalElevation = 10.dp,
                 color = MaterialTheme.colorScheme.surface,
@@ -725,13 +1435,13 @@ fun WeekCalendarScreen(
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(290.dp)
+                    .alpha(if (isDraggingOut) 0f else 1f)
             ) {
                 Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Arrange Tasks", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                        Text(if (isAr) "ترتيب المهام" else "Arrange Tasks", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
                         IconButton(onClick = { showArrangeDrawer = false }) { Icon(Icons.Default.Close, null) }
                     }
-                    // Tabs: List | Priority
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         listOf("List", "Priority").forEachIndexed { idx, lbl ->
                             val sel = arrangeTab == idx
@@ -748,58 +1458,75 @@ fun WeekCalendarScreen(
                     }
                     Spacer(Modifier.height(10.dp))
 
-                    val arrangeTasks = filteredTasks.filter { !it.completed && !it.wontDo }
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (arrangeTab == 0) {
-                            allLists.filter { selectedListFilters.isEmpty() || it in selectedListFilters }.forEach { ln ->
-                                val group = arrangeTasks.filter { it.listName == ln }
-                                if (group.isNotEmpty()) {
-                                    val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
-                                    item(key = "al_$ln") {
-                                        Text("$ic  $ln", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                    }
-                                    items(group, key = { "at_${it.id}" }) { t ->
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(calPriorityColor(t.priority))
-                                                .clickable {
+                    if (unscheduledTasks.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (isAr) "كل المهام مجدولة 🎉" else "All tasks are scheduled",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (arrangeTab == 0) {
+                                allLists.filter { selectedListFilters.isEmpty() || it in selectedListFilters }.forEach { ln ->
+                                    val group = unscheduledTasks.filter { it.listName == ln }
+                                    if (group.isNotEmpty()) {
+                                        val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
+                                        item(key = "al_$ln") {
+                                            Text("$ic  $ln", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                                        }
+                                        items(group, key = { "at_${it.id}" }) { t ->
+                                            ArrangeDraggableTaskChip(
+                                                task = t,
+                                                canDragToGrid = viewMode != "MONTH" && viewMode != "LIST",
+                                                onTap = {
                                                     arrangeScheduleTask = t
                                                     showArrangeDrawer = false
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                        ) {
-                                            Text(t.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                },
+                                                onDragStart = { startRoot ->
+                                                    arrangeDraggingTask = t
+                                                    reopenArrangeAfterDrop = true
+                                                    updateArrangeDragTarget(startRoot)
+                                                },
+                                                onDragMove = { curRoot ->
+                                                    updateArrangeDragTarget(curRoot)
+                                                },
+                                                onDragEnd = { finishArrangeDrag() }
+                                            )
                                         }
                                     }
                                 }
-                            }
-                        } else {
-                            listOf(
-                                TaskPriority.HIGH to "HIGH PRIORITY",
-                                TaskPriority.MEDIUM to "MEDIUM PRIORITY",
-                                TaskPriority.LOW to "LOW PRIORITY",
-                                TaskPriority.NONE to "NO PRIORITY"
-                            ).forEach { (pr, hdr) ->
-                                val group = arrangeTasks.filter { it.priority == pr }
-                                if (group.isNotEmpty()) {
-                                    item(key = "ap_$hdr") {
-                                        Text(hdr, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                    }
-                                    items(group, key = { "apt_${it.id}" }) { t ->
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(calPriorityColor(t.priority))
-                                                .clickable {
+                            } else {
+                                listOf(
+                                    TaskPriority.HIGH to "HIGH PRIORITY",
+                                    TaskPriority.MEDIUM to "MEDIUM PRIORITY",
+                                    TaskPriority.LOW to "LOW PRIORITY",
+                                    TaskPriority.NONE to "NO PRIORITY"
+                                ).forEach { (pr, hdr) ->
+                                    val group = unscheduledTasks.filter { it.priority == pr }
+                                    if (group.isNotEmpty()) {
+                                        item(key = "ap_$hdr") {
+                                            Text(hdr, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                                        }
+                                        items(group, key = { "apt_${it.id}" }) { t ->
+                                            ArrangeDraggableTaskChip(
+                                                task = t,
+                                                canDragToGrid = viewMode != "MONTH" && viewMode != "LIST",
+                                                onTap = {
                                                     arrangeScheduleTask = t
                                                     showArrangeDrawer = false
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                        ) {
-                                            Text(t.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                },
+                                                onDragStart = { startRoot ->
+                                                    arrangeDraggingTask = t
+                                                    reopenArrangeAfterDrop = true
+                                                    updateArrangeDragTarget(startRoot)
+                                                },
+                                                onDragMove = { curRoot ->
+                                                    updateArrangeDragTarget(curRoot)
+                                                },
+                                                onDragEnd = { finishArrangeDrag() }
+                                            )
                                         }
                                     }
                                 }
@@ -807,7 +1534,6 @@ fun WeekCalendarScreen(
                         }
                     }
 
-                    // Bottom Filter Lists Button
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     Row(
                         modifier = Modifier
@@ -831,27 +1557,42 @@ fun WeekCalendarScreen(
         }
     }
 
-    // --- Floating Quick Action Dialog (Done | Duplicate | Delete) ---
-    if (actionTask != null) {
-        val t = actionTask!!
-        Dialog(onDismissRequest = { actionTask = null }) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 8.dp) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TextButton(onClick = { onUpdateTask(t.copy(completed = !t.completed)); actionTask = null }) {
-                        Text("Done", color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(onClick = { onDuplicateTask(t); actionTask = null }) {
-                        Text("Duplicate", color = MaterialTheme.colorScheme.onSurface)
-                    }
-                    TextButton(onClick = { actionTask = null; handleDeleteRequest(t) }) {
-                        Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+    // --- Edit Recurring Task Dialog (when dragging/resizing a recurring task) ---
+    if (pendingRecurringEdit != null) {
+        val pe = pendingRecurringEdit!!
+        AlertDialog(
+            onDismissRequest = { pendingRecurringEdit = null },
+            title = { Text("Edit Recurring Task") },
+            text = {
+                Column {
+                    Text("You are changing the time of a recurring task. Please confirm the range of changes.", fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    listOf(
+                        "Only This Recurrence",
+                        "All Future Recurrences",
+                        "All Unfinished Recurrences"
+                    ).forEach { opt ->
+                        TextButton(
+                            onClick = {
+                                onUpdateTask(
+                                    pe.task.copy(
+                                        dueDateIso = pe.newDateIso,
+                                        isAllDay = false,
+                                        startMinutes = pe.newStartMin,
+                                        durationMinutes = pe.newDurationMin
+                                    )
+                                )
+                                pendingRecurringEdit = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(opt, modifier = Modifier.fillMaxWidth()) }
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingRecurringEdit = null }) { Text("CANCEL") }
             }
-        }
+        )
     }
 
     // --- Delete Recurring Task Dialog ---
@@ -935,7 +1676,7 @@ fun WeekCalendarScreen(
         )
     }
 
-    // --- Quick Schedule Slot Picker (from Arrange Tasks) ---
+    // --- Quick Schedule Slot Picker (tap fallback in Arrange Tasks) ---
     if (arrangeScheduleTask != null) {
         val t = arrangeScheduleTask!!
         var pickedDay by remember(t.id) { mutableStateOf(selectedDayIso) }
@@ -984,5 +1725,129 @@ fun WeekCalendarScreen(
                 TextButton(onClick = { arrangeScheduleTask = null }) { Text("CANCEL") }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ListDayTaskRow(
+    task: TaskItem,
+    is24h: Boolean,
+    onToggleDone: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val priColor = calPriorityColor(task.priority)
+    val contentAlpha = if (task.completed) 0.5f else 1f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (task.completed) priColor.copy(alpha = 0.65f) else Color.Transparent)
+                .border(1.8.dp, if (task.completed) Color.Transparent else priColor, RoundedCornerShape(5.dp))
+                .clickable { onToggleDone() },
+            contentAlignment = Alignment.Center
+        ) {
+            if (task.completed) {
+                Icon(Icons.Default.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(13.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            task.title,
+            modifier = Modifier.weight(1f),
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            textDecoration = if (task.completed) TextDecoration.LineThrough else null,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            if (task.startMinutes != null) {
+                Text(
+                    formatCompactTime(task.startMinutes, is24h),
+                    fontSize = 11.5.sp,
+                    color = TaktPurpleGlow.copy(alpha = contentAlpha),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            if (task.repeatRule != RepeatRule.NONE || task.reminder != ReminderOption.NONE) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (task.repeatRule != RepeatRule.NONE) {
+                        Icon(Icons.Default.Repeat, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
+                    }
+                    if (task.reminder != ReminderOption.NONE) {
+                        Icon(Icons.Default.NotificationsNone, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArrangeDraggableTaskChip(
+    task: TaskItem,
+    canDragToGrid: Boolean,
+    onTap: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords -> rootOrigin = coords.positionInRoot() }
+            .clip(RoundedCornerShape(6.dp))
+            .background(calPriorityColor(task.priority))
+            .pointerInput(task.id, canDragToGrid) {
+                val touchSlop = viewConfiguration.touchSlop
+                val longPressMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    var movedEarly = false
+                    var releasedAsTap = false
+                    withTimeoutOrNull(longPressMs) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (!change.isConsumed) releasedAsTap = true
+                                break
+                            }
+                            if ((change.position - downPos).getDistance() > touchSlop) {
+                                movedEarly = true
+                                break
+                            }
+                        }
+                    }
+                    if (releasedAsTap && !movedEarly) {
+                        onTap()
+                    } else if (canDragToGrid && !movedEarly && !releasedAsTap) {
+                        onDragStart(rootOrigin + downPos)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            onDragMove(rootOrigin + change.position)
+                            if (!change.pressed) break
+                        }
+                        onDragEnd()
+                    }
+                }
+            }
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(task.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
