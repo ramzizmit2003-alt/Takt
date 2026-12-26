@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +44,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
+import java.util.Calendar
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,10 +69,14 @@ fun HabitsScreen(
     var logPopupHabit by remember { mutableStateOf<HabitItem?>(null) }
     var detailsHabit by remember { mutableStateOf<HabitItem?>(null) }
     var showSettingsMenu by remember { mutableStateOf(false) }
-    var collapsedSections by remember { mutableStateOf(setOf<HabitSection>()) }
+    var collapsedSections by remember { mutableStateOf(setOf<String>()) }
 
     val weekDays = remember(weekOffset, settings.startDayOfWeek) {
         TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek)
+    }
+
+    val existingCustomSections = remember(habits) {
+        habits.mapNotNull { it.customSectionName.trim().takeIf { s -> s.isNotEmpty() } }.distinct()
     }
 
     val swipeWeekModifier = Modifier.pointerInput(Unit) {
@@ -201,7 +210,7 @@ fun HabitsScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Main list body (also supports horizontal swipe to change weeks)
+            // Main list body (supports horizontal swipe to switch weeks)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -228,16 +237,22 @@ fun HabitsScreen(
                         }
                     }
                 } else {
-                    val orderedSections = listOf(
+                    val orderedDefaults = listOf(
                         HabitSection.MORNING,
                         HabitSection.AFTERNOON,
                         HabitSection.NIGHT,
                         HabitSection.OTHERS
                     )
-                    val grouped = remember(habits) {
-                        orderedSections.mapNotNull { sec ->
-                            val items = habits.filter { it.section == sec }
-                            if (items.isNotEmpty()) sec to items else null
+                    val grouped = remember(habits, isAr) {
+                        buildList<Pair<String, List<HabitItem>>> {
+                            orderedDefaults.forEach { sec ->
+                                val items = habits.filter { it.customSectionName.isBlank() && it.section == sec }
+                                if (items.isNotEmpty()) add((if (isAr) sec.labelAr else sec.labelEn) to items)
+                            }
+                            habits
+                                .filter { it.customSectionName.isNotBlank() }
+                                .groupBy { it.customSectionName.trim() }
+                                .forEach { (name, items) -> add(name to items) }
                         }
                     }
 
@@ -246,20 +261,20 @@ fun HabitsScreen(
                         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        grouped.forEach { (sec, list) ->
-                            val isCollapsed = sec in collapsedSections
-                            item(key = "hsec_${sec.name}") {
+                        grouped.forEach { (secLabel, list) ->
+                            val isCollapsed = secLabel in collapsedSections
+                            item(key = "hsec_$secLabel") {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .noRippleClickable {
-                                            collapsedSections = if (isCollapsed) collapsedSections - sec else collapsedSections + sec
+                                            collapsedSections = if (isCollapsed) collapsedSections - secLabel else collapsedSections + secLabel
                                         }
                                         .padding(horizontal = 4.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        if (isAr) sec.labelAr else sec.labelEn,
+                                        secLabel,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -302,7 +317,6 @@ fun HabitsScreen(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // Circular colored icon / check toggle
                                             Box(
                                                 modifier = Modifier
                                                     .size(38.dp)
@@ -398,6 +412,7 @@ fun HabitsScreen(
     editingHabit?.let { draft ->
         HabitCreatorWizardDialog(
             initial = draft,
+            customSectionsPool = existingCustomSections,
             isAr = isAr,
             onSave = {
                 onSaveHabit(it)
@@ -519,11 +534,7 @@ private fun HabitDetailsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (habit.quote.isNotBlank()) {
-                    Text(
-                        habit.quote,
-                        fontSize = 13.sp,
-                        color = TaktPurpleGlow
-                    )
+                    Text(habit.quote, fontSize = 13.sp, color = TaktPurpleGlow)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -555,6 +566,13 @@ private fun HabitDetailsDialog(
                             Text(if (isAr) "إجمالي الأيام" else "Total Days", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                }
+                if (habit.reminders.isNotEmpty()) {
+                    Text(
+                        (if (isAr) "التذكيرات: " else "Reminders: ") + habit.reminders.joinToString(", "),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 OutlinedButton(
                     onClick = onToggleSkip,
@@ -635,7 +653,6 @@ private fun HabitGalleryFullScreen(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Top bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -652,7 +669,6 @@ private fun HabitGalleryFullScreen(
                     )
                 }
 
-                // Category borderless pill tabs
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -686,7 +702,6 @@ private fun HabitGalleryFullScreen(
                     }
                 }
 
-                // Roomy preset list
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
@@ -747,7 +762,6 @@ private fun HabitGalleryFullScreen(
                     }
                 }
 
-                // Pinned bottom button: Create a new habit
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -775,28 +789,54 @@ private fun HabitGalleryFullScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun HabitCreatorWizardDialog(
     initial: HabitItem,
+    customSectionsPool: List<String>,
     isAr: Boolean,
     onSave: (HabitItem) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var step by remember { mutableIntStateOf(0) } // 0 = Identity, 1 = Schedule & Goal
+    var step by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf(initial.name) }
     var icon by remember { mutableStateOf(initial.icon) }
     var customUri by remember { mutableStateOf(initial.customImageUri) }
     var monogram by remember { mutableStateOf(initial.monogramLetter) }
     var monoColor by remember { mutableStateOf(initial.monogramColorHex) }
     var quote by remember { mutableStateOf(initial.quote) }
+
+    // Step 2 state
     var frequency by remember { mutableStateOf(initial.frequency) }
+    var weeklyDays by remember { mutableStateOf(initial.weeklyDays.ifEmpty { listOf(1, 2, 3, 4, 5, 6, 7) }) }
+    var weeklyTargetDays by remember { mutableIntStateOf(initial.weeklyTargetDays.coerceIn(1, 6)) }
+    var intervalDays by remember { mutableIntStateOf(initial.intervalDays.coerceIn(2, 30)) }
+
+    var goalAchieveAll by remember { mutableStateOf(initial.goalAchieveAll) }
     var goalUnit by remember { mutableStateOf(initial.goalUnit) }
-    var goalTarget by remember { mutableIntStateOf(initial.goalTarget) }
+    var goalTarget by remember { mutableIntStateOf(initial.goalTarget.coerceAtLeast(1)) }
+    var goalCheckMode by remember { mutableStateOf(initial.goalCheckMode.ifBlank { "Auto" }) }
+    var goalRecordStep by remember { mutableIntStateOf(initial.goalRecordStep.coerceAtLeast(1)) }
+
+    var startDateIso by remember { mutableStateOf(initial.startDateIso.ifBlank { TaktDates.todayIso() }) }
     var goalDays by remember { mutableIntStateOf(initial.goalDays) }
-    var autoPopup by remember { mutableStateOf(initial.autoPopupLog) }
     var section by remember { mutableStateOf(initial.section) }
+    var customSectionName by remember { mutableStateOf(initial.customSectionName) }
+    var customSections by remember {
+        mutableStateOf(
+            (customSectionsPool + listOfNotNull(initial.customSectionName.takeIf { it.isNotBlank() })).distinct()
+        )
+    }
+    var reminders by remember { mutableStateOf(initial.reminders) }
+    var autoPopup by remember { mutableStateOf(initial.autoPopupLog) }
+
+    // Sub-dialogs
+    var showGoalDialog by remember { mutableStateOf(false) }
+    var showStartDateDialog by remember { mutableStateOf(false) }
+    var showGoalDaysDialog by remember { mutableStateOf(false) }
+    var showAddSectionDialog by remember { mutableStateOf(false) }
+    var showReminderPicker by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -857,7 +897,7 @@ private fun HabitCreatorWizardDialog(
                     }
                 }
 
-                // Step content with horizontal slide
+                // Step content
                 AnimatedContent(
                     targetState = step,
                     transitionSpec = {
@@ -872,11 +912,11 @@ private fun HabitCreatorWizardDialog(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (currentStep == 0) {
-                            // Live Preview Circle + Name
+                            // STEP 1: Identity
                             Box(
                                 modifier = Modifier.fillMaxWidth(),
                                 contentAlignment = Alignment.Center
@@ -905,7 +945,6 @@ private fun HabitCreatorWizardDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            // Icon picker
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     if (isAr) "الأيقونة (أو + صورة من الهاتف)" else "Icon (or + from device)",
@@ -948,7 +987,6 @@ private fun HabitCreatorWizardDialog(
                                 }
                             }
 
-                            // Monogram letter + Color dots
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -982,7 +1020,6 @@ private fun HabitCreatorWizardDialog(
                                 }
                             }
 
-                            // Quote with refresh
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = quote,
@@ -997,145 +1034,304 @@ private fun HabitCreatorWizardDialog(
                                 }
                             }
                         } else {
-                            // Step 2: Frequency, Goal, Goal Days, Section, Auto Pop-up
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isAr) "التكرار" else "Frequency",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    HabitFrequency.values().forEach { f ->
-                                        val active = frequency == f
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(if (active) TaktPurple else MaterialTheme.colorScheme.surface)
-                                                .noRippleClickable { frequency = f }
-                                                .padding(horizontal = 16.dp, vertical = 9.dp)
-                                        ) {
+                            // STEP 2: Full TickTick-style Frequency / Goal / Start Date / Goal Days / Section / Reminder / Auto Pop-up
+
+                            // 1. Frequency Card
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        if (isAr) "التكرار" else "Frequency",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                        HabitFrequency.values().forEach { f ->
+                                            val active = frequency == f
                                             Text(
-                                                if (isAr) f.labelAr else f.labelEn,
+                                                text = if (isAr) f.labelAr else f.labelEn.uppercase(),
                                                 fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (active) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.noRippleClickable { frequency = f }
                                             )
                                         }
                                     }
-                                }
-                            }
 
-                            // Goal target & unit
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isAr) "الهدف اليومي" else "Goal",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        IconButton(onClick = { if (goalTarget > 1) goalTarget-- }) {
-                                            Icon(Icons.Default.Remove, null)
-                                        }
-                                        Text("$goalTarget", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                        IconButton(onClick = { goalTarget++ }) {
-                                            Icon(Icons.Default.Add, null)
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            TaktHabitCatalog.goalUnits.forEach { u ->
-                                                val active = goalUnit == u
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(if (active) TaktPurple.copy(alpha = 0.25f) else Color.Transparent)
-                                                        .noRippleClickable { goalUnit = u }
-                                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                                ) {
-                                                    Text(
-                                                        u,
-                                                        fontSize = 12.sp,
-                                                        color = if (active) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
-                                                    )
+                                    when (frequency) {
+                                        HabitFrequency.DAILY -> {
+                                            val dayLetters = listOf(1 to "S", 2 to "M", 3 to "T", 4 to "W", 5 to "T", 6 to "F", 7 to "S")
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                dayLetters.forEach { (idx, letter) ->
+                                                    val active = idx in weeklyDays
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (active) TaktPurple else MaterialTheme.colorScheme.surfaceVariant
+                                                            )
+                                                            .noRippleClickable {
+                                                                weeklyDays = if (active && weeklyDays.size > 1) {
+                                                                    weeklyDays - idx
+                                                                } else if (!active) {
+                                                                    (weeklyDays + idx).sorted()
+                                                                } else weeklyDays
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Text(
+                                                            letter,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
                                                 }
+                                            }
+                                        }
+                                        HabitFrequency.WEEKLY -> {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                HabitNumberWheelStepper(
+                                                    value = weeklyTargetDays,
+                                                    range = 1..6,
+                                                    onValueChange = { weeklyTargetDays = it }
+                                                )
+                                                Spacer(Modifier.width(14.dp))
+                                                Text(
+                                                    if (isAr) "أيام بالأسبوع" else "days per week",
+                                                    fontSize = 14.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                        HabitFrequency.INTERVAL -> {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    if (isAr) "كل" else "Every",
+                                                    fontSize = 14.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Spacer(Modifier.width(14.dp))
+                                                HabitNumberWheelStepper(
+                                                    value = intervalDays,
+                                                    range = 2..30,
+                                                    onValueChange = { intervalDays = it }
+                                                )
+                                                Spacer(Modifier.width(14.dp))
+                                                Text(
+                                                    if (isAr) "أيام" else "days",
+                                                    fontSize = 14.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
 
-                            // Goal Days
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isAr) "مدة الهدف (أيام)" else "Goal Days",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(0 to "Forever", 7 to "7d", 21 to "21d", 30 to "30d", 100 to "100d").forEach { (d, lbl) ->
-                                        val active = goalDays == d
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(if (active) TaktPurple else MaterialTheme.colorScheme.surface)
-                                                .noRippleClickable { goalDays = d }
-                                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                lbl,
-                                                fontSize = 12.sp,
-                                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Section
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (isAr) "القسم" else "Section",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    HabitSection.values().forEach { sec ->
-                                        val active = section == sec
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(if (active) TaktPurple else MaterialTheme.colorScheme.surface)
-                                                .noRippleClickable { section = sec }
-                                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                if (isAr) sec.labelAr else sec.labelEn,
-                                                fontSize = 12.sp,
-                                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Auto popup
+                            // 2. Goal / Start Date / Goal Days Grouped Card
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    val goalSummary = if (goalAchieveAll) {
+                                        if (isAr) "تحقيقها بالكامل" else "Achieve it all"
+                                    } else {
+                                        "$goalTarget $goalUnit"
+                                    }
+                                    HabitSettingRow(
+                                        label = if (isAr) "الهدف" else "Goal",
+                                        value = goalSummary,
+                                        onClick = { showGoalDialog = true }
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                                    HabitSettingRow(
+                                        label = if (isAr) "تاريخ البداية" else "Start Date",
+                                        value = TaktDates.friendlyDateLabel(startDateIso, isAr, false),
+                                        onClick = { showStartDateDialog = true }
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                                    val daysSummary = when (goalDays) {
+                                        0 -> if (isAr) "دائماً" else "Forever"
+                                        else -> if (isAr) "$goalDays يوم" else "$goalDays Days"
+                                    }
+                                    HabitSettingRow(
+                                        label = if (isAr) "مدة الهدف" else "Goal Days",
+                                        value = daysSummary,
+                                        onClick = { showGoalDaysDialog = true }
+                                    )
+                                }
+                            }
+
+                            // 3. Section Card (FlowRow so labels are NEVER clipped + '+' button)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isAr) "القسم" else "Section",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(TaktPurple.copy(alpha = 0.18f))
+                                                .noRippleClickable { showAddSectionDialog = true },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = "Add Section", tint = TaktPurpleGlow, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        HabitSection.values().forEach { sec ->
+                                            val active = customSectionName.isBlank() && section == sec
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(
+                                                        if (active) TaktPurple
+                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                    )
+                                                    .noRippleClickable {
+                                                        section = sec
+                                                        customSectionName = ""
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    if (isAr) sec.labelAr else sec.labelEn,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                        customSections.forEach { cs ->
+                                            val active = customSectionName == cs
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(
+                                                        if (active) TaktPurple
+                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                    )
+                                                    .noRippleClickable { customSectionName = cs }
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    cs,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Reminder Card (multiple time pills + '+ Add')
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        if (isAr) "التذكير" else "Reminder",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        reminders.sorted().forEach { timeStr ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(timeStr, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Remove",
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .noRippleClickable { reminders = reminders - timeStr },
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .noRippleClickable { showReminderPicker = true }
+                                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.Add, null, tint = TaktPurpleGlow, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                if (isAr) "إضافة" else "Add",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TaktPurpleGlow
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 5. Auto Pop-up Card
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1155,11 +1351,11 @@ private fun HabitCreatorWizardDialog(
                     }
                 }
 
-                // Bottom action button: Next / Save
+                // Bottom pinned Next / Save button
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     if (step == 0) {
                         Button(
@@ -1190,10 +1386,19 @@ private fun HabitCreatorWizardDialog(
                                             monogramColorHex = monoColor,
                                             quote = quote.trim(),
                                             frequency = frequency,
+                                            weeklyDays = weeklyDays,
+                                            weeklyTargetDays = weeklyTargetDays,
+                                            intervalDays = intervalDays,
+                                            goalAchieveAll = goalAchieveAll,
                                             goalUnit = goalUnit,
                                             goalTarget = goalTarget,
+                                            goalCheckMode = goalCheckMode,
+                                            goalRecordStep = goalRecordStep,
+                                            startDateIso = startDateIso,
                                             goalDays = goalDays,
                                             section = section,
+                                            customSectionName = customSectionName.trim(),
+                                            reminders = reminders.sorted(),
                                             autoPopupLog = autoPopup
                                         )
                                     )
@@ -1217,4 +1422,509 @@ private fun HabitCreatorWizardDialog(
             }
         }
     }
+
+    if (showGoalDialog) {
+        HabitGoalDialog(
+            initialAchieveAll = goalAchieveAll,
+            initialTarget = goalTarget,
+            initialUnit = goalUnit,
+            initialCheckMode = goalCheckMode,
+            initialRecordStep = goalRecordStep,
+            isAr = isAr,
+            onConfirm = { achieveAll, target, unit, mode, rec ->
+                goalAchieveAll = achieveAll
+                goalTarget = target
+                goalUnit = unit
+                goalCheckMode = mode
+                goalRecordStep = rec
+                showGoalDialog = false
+            },
+            onDismiss = { showGoalDialog = false }
+        )
+    }
+
+    if (showStartDateDialog) {
+        HabitStartDateDialog(
+            initialIso = startDateIso,
+            isAr = isAr,
+            onConfirm = { iso ->
+                startDateIso = iso
+                showStartDateDialog = false
+            },
+            onDismiss = { showStartDateDialog = false }
+        )
+    }
+
+    if (showGoalDaysDialog) {
+        HabitGoalDaysDialog(
+            initialDays = goalDays,
+            isAr = isAr,
+            onConfirm = { days ->
+                goalDays = days
+                showGoalDaysDialog = false
+            },
+            onDismiss = { showGoalDaysDialog = false }
+        )
+    }
+
+    if (showAddSectionDialog) {
+        var newSec by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddSectionDialog = false },
+            title = { Text(if (isAr) "قسم جديد" else "New Section") },
+            text = {
+                OutlinedTextField(
+                    value = newSec,
+                    onValueChange = { newSec = it },
+                    placeholder = { Text(if (isAr) "مثال: العمل" else "e.g. Work") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = newSec.trim()
+                        if (trimmed.isNotEmpty()) {
+                            customSections = (customSections + trimmed).distinct()
+                            customSectionName = trimmed
+                        }
+                        showAddSectionDialog = false
+                    }
+                ) { Text(if (isAr) "إضافة" else "ADD", color = TaktPurpleGlow) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSectionDialog = false }) { Text(if (isAr) "إلغاء" else "CANCEL") }
+            }
+        )
+    }
+
+    if (showReminderPicker) {
+        val tpState = rememberTimePickerState(initialHour = 14, initialMinute = 0, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { showReminderPicker = false },
+            title = { Text(if (isAr) "الوقت" else "Time") },
+            text = {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TimePicker(state = tpState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val formatted = String.format(Locale.US, "%02d:%02d", tpState.hour, tpState.minute)
+                        if (formatted !in reminders) reminders = (reminders + formatted).sorted()
+                        showReminderPicker = false
+                    }
+                ) { Text(if (isAr) "موافق" else "OK", color = TaktPurpleGlow) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReminderPicker = false }) { Text(if (isAr) "إلغاء" else "CANCEL") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HabitSettingRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun HabitNumberWheelStepper(
+    value: Int,
+    range: IntRange,
+    onValueChange: (Int) -> Unit
+) {
+    val prev = if (value - 1 >= range.first) value - 1 else null
+    val next = if (value + 1 <= range.last) value + 1 else null
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            prev?.toString() ?: " ",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier
+                .width(44.dp)
+                .noRippleClickable { if (prev != null) onValueChange(prev) }
+                .padding(vertical = 2.dp),
+            textAlign = TextAlign.Center
+        )
+        Box(
+            modifier = Modifier
+                .width(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(TaktPurple.copy(alpha = 0.22f))
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "$value",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = TaktPurpleGlow
+            )
+        }
+        Text(
+            next?.toString() ?: " ",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier
+                .width(44.dp)
+                .noRippleClickable { if (next != null) onValueChange(next) }
+                .padding(vertical = 2.dp),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun HabitGoalDialog(
+    initialAchieveAll: Boolean,
+    initialTarget: Int,
+    initialUnit: String,
+    initialCheckMode: String,
+    initialRecordStep: Int,
+    isAr: Boolean,
+    onConfirm: (Boolean, Int, String, String, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var achieveAll by remember { mutableStateOf(initialAchieveAll) }
+    var targetText by remember { mutableStateOf(initialTarget.toString()) }
+    var unit by remember { mutableStateOf(initialUnit) }
+    var customUnitText by remember { mutableStateOf("") }
+    var showCustomUnit by remember { mutableStateOf(false) }
+    var unitMenuExpanded by remember { mutableStateOf(false) }
+    var checkMode by remember { mutableStateOf(initialCheckMode) }
+    var modeMenuExpanded by remember { mutableStateOf(false) }
+    var recordText by remember { mutableStateOf(initialRecordStep.toString()) }
+
+    val units = TaktHabitCatalog.goalUnits + "Custom Unit"
+    val modes = listOf("Auto", "Manual", "Complete")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "الهدف" else "Goal") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .noRippleClickable { achieveAll = true },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = achieveAll, onClick = { achieveAll = true })
+                    Text(if (isAr) "تحقيقها بالكامل" else "Achieve it all", fontSize = 14.sp)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .noRippleClickable { achieveAll = false },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = !achieveAll, onClick = { achieveAll = false })
+                    Text(if (isAr) "الوصول لكمية معينة" else "Reach a certain amount", fontSize = 14.sp)
+                }
+
+                if (!achieveAll) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(if (isAr) "يومياً" else "Daily", fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                        OutlinedTextField(
+                            value = targetText,
+                            onValueChange = { targetText = it.filter { c -> c.isDigit() }.take(5) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(74.dp)
+                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { unitMenuExpanded = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(unit, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                                Icon(Icons.Default.ArrowDropDown, null, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = unitMenuExpanded, onDismissRequest = { unitMenuExpanded = false }) {
+                                units.forEach { u ->
+                                    DropdownMenuItem(
+                                        text = { Text(u) },
+                                        onClick = {
+                                            unitMenuExpanded = false
+                                            if (u == "Custom Unit") {
+                                                showCustomUnit = true
+                                            } else {
+                                                showCustomUnit = false
+                                                unit = u
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (showCustomUnit) {
+                        OutlinedTextField(
+                            value = customUnitText,
+                            onValueChange = { customUnitText = it; if (it.isNotBlank()) unit = it.trim() },
+                            placeholder = { Text(if (isAr) "اكتب الوحدة..." else "Enter custom unit...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(if (isAr) "عند التحقق" else "Check", fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { modeMenuExpanded = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(checkMode, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                                Icon(Icons.Default.ArrowDropDown, null, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
+                                modes.forEach { m ->
+                                    DropdownMenuItem(
+                                        text = { Text(m) },
+                                        onClick = {
+                                            checkMode = m
+                                            modeMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(if (isAr) "تسجيل" else "Record", fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                        OutlinedTextField(
+                            value = recordText,
+                            onValueChange = { recordText = it.filter { c -> c.isDigit() }.take(5) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(90.dp)
+                        )
+                        Text(unit, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val t = targetText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                    val r = recordText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                    onConfirm(achieveAll, t, unit.ifBlank { "Count" }, checkMode, r)
+                }
+            ) { Text(if (isAr) "موافق" else "OK", color = TaktPurpleGlow) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "CANCEL") }
+        }
+    )
+}
+
+@Composable
+private fun HabitGoalDaysDialog(
+    initialDays: Int,
+    isAr: Boolean,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(0, 7, 21, 30, 100, 365)
+    var isCustom by remember { mutableStateOf(initialDays !in options) }
+    var selected by remember { mutableIntStateOf(if (initialDays in options) initialDays else -1) }
+    var customText by remember { mutableStateOf(if (initialDays !in options && initialDays > 0) initialDays.toString() else "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "مدة الهدف" else "Goal Days") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { d ->
+                    val label = if (d == 0) (if (isAr) "دائماً" else "Forever") else (if (isAr) "$d يوم" else "$d Days")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .noRippleClickable { isCustom = false; selected = d },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = !isCustom && selected == d, onClick = { isCustom = false; selected = d })
+                        Text(label, fontSize = 14.sp)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .noRippleClickable { isCustom = true },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = isCustom, onClick = { isCustom = true })
+                    Text(if (isAr) "مخصص" else "Custom", fontSize = 14.sp)
+                    if (isCustom) {
+                        Spacer(Modifier.width(10.dp))
+                        OutlinedTextField(
+                            value = customText,
+                            onValueChange = { customText = it.filter { c -> c.isDigit() }.take(3) },
+                            placeholder = { Text("1~999", fontSize = 12.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(90.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val result = if (isCustom) {
+                        customText.toIntOrNull()?.coerceIn(1, 999) ?: 30
+                    } else selected.coerceAtLeast(0)
+                    onConfirm(result)
+                }
+            ) { Text(if (isAr) "موافق" else "OK", color = TaktPurpleGlow) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "CANCEL") }
+        }
+    )
+}
+
+@Composable
+private fun HabitStartDateDialog(
+    initialIso: String,
+    isAr: Boolean,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var monthOffset by remember { mutableIntStateOf(0) }
+    var pickedIso by remember { mutableStateOf(initialIso.ifBlank { TaktDates.todayIso() }) }
+
+    val monthCal = remember(monthOffset) {
+        TaktDates.todayCalendar().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, monthOffset)
+        }
+    }
+    val monthTitle = remember(monthCal) {
+        val name = monthCal.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale.US) ?: ""
+        "$name ${monthCal.get(Calendar.YEAR)}"
+    }
+    val daysInMonth = monthCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val firstDowOffset = monthCal.get(Calendar.DAY_OF_WEEK) - 1 // Sunday = 0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "تاريخ البداية" else "Date") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(monthTitle, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { monthOffset-- }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.ChevronLeft, null)
+                    }
+                    IconButton(onClick = { monthOffset++ }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.ChevronRight, null)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    listOf("S", "M", "T", "W", "T", "F", "S").forEach {
+                        Text(
+                            it,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                val totalCells = firstDowOffset + daysInMonth
+                val rows = (totalCells + 6) / 7
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (r in 0 until rows) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (c in 0 until 7) {
+                                val cell = r * 7 + c
+                                val day = cell - firstDowOffset + 1
+                                if (day in 1..daysInMonth) {
+                                    val dc = (monthCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, day) }
+                                    val iso = TaktDates.toIso(dc)
+                                    val active = iso == pickedIso
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .padding(2.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) TaktPurple else Color.Transparent)
+                                            .noRippleClickable { pickedIso = iso },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "$day",
+                                            fontSize = 13.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.weight(1f).aspectRatio(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pickedIso) }) {
+                Text(if (isAr) "تأكيد" else "CONFIRM", color = TaktPurpleGlow)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isAr) "إلغاء" else "CANCEL")
+            }
+        }
+    )
 }

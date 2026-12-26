@@ -166,11 +166,17 @@ class TaktRepository(private val context: Context) {
             o.put("monogramLetter", h.monogramLetter)
             o.put("monogramColorHex", h.monogramColorHex)
             o.put("section", h.section.name)
+            o.put("customSectionName", h.customSectionName)
             o.put("frequency", h.frequency.name)
             o.put("weeklyDays", JSONArray(h.weeklyDays))
+            o.put("weeklyTargetDays", h.weeklyTargetDays)
             o.put("intervalDays", h.intervalDays)
+            o.put("goalAchieveAll", h.goalAchieveAll)
             o.put("goalUnit", h.goalUnit)
             o.put("goalTarget", h.goalTarget)
+            o.put("goalCheckMode", h.goalCheckMode)
+            o.put("goalRecordStep", h.goalRecordStep)
+            o.put("startDateIso", h.startDateIso)
             o.put("goalDays", h.goalDays)
             o.put("reminders", JSONArray(h.reminders))
             o.put("quote", h.quote)
@@ -350,11 +356,17 @@ class TaktRepository(private val context: Context) {
                     monogramLetter = o.optString("monogramLetter", ""),
                     monogramColorHex = o.optString("monogramColorHex", "#7C3AED"),
                     section = safeEnum(o.optString("section"), HabitSection.OTHERS),
+                    customSectionName = o.optString("customSectionName", ""),
                     frequency = safeEnum(o.optString("frequency"), HabitFrequency.DAILY),
                     weeklyDays = readIntList(o.optJSONArray("weeklyDays")).ifEmpty { listOf(1, 2, 3, 4, 5, 6, 7) },
+                    weeklyTargetDays = o.optInt("weeklyTargetDays", 3).coerceIn(1, 6),
                     intervalDays = o.optInt("intervalDays", 2).coerceAtLeast(1),
+                    goalAchieveAll = o.optBoolean("goalAchieveAll", true),
                     goalUnit = o.optString("goalUnit", "Count"),
                     goalTarget = o.optInt("goalTarget", 1).coerceAtLeast(1),
+                    goalCheckMode = o.optString("goalCheckMode", "Auto"),
+                    goalRecordStep = o.optInt("goalRecordStep", 1).coerceAtLeast(1),
+                    startDateIso = o.optString("startDateIso", ""),
                     goalDays = o.optInt("goalDays", 0),
                     reminders = readStringList(o.optJSONArray("reminders")),
                     quote = o.optString("quote", ""),

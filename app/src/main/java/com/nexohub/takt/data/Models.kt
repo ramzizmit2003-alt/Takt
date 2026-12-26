@@ -148,11 +148,17 @@ data class HabitItem(
     val monogramLetter: String = "",
     val monogramColorHex: String = "#7C3AED",
     val section: HabitSection = HabitSection.OTHERS,
+    val customSectionName: String = "",
     val frequency: HabitFrequency = HabitFrequency.DAILY,
     val weeklyDays: List<Int> = listOf(1, 2, 3, 4, 5, 6, 7),
+    val weeklyTargetDays: Int = 3,
     val intervalDays: Int = 2,
+    val goalAchieveAll: Boolean = true,
     val goalUnit: String = "Count",
     val goalTarget: Int = 1,
+    val goalCheckMode: String = "Auto",
+    val goalRecordStep: Int = 1,
+    val startDateIso: String = "",
     val goalDays: Int = 0, // 0 = Forever
     val reminders: List<String> = emptyList(),
     val quote: String = "",
@@ -517,7 +523,7 @@ object TaktHabitCatalog {
         "#16A34A", "#D97706", "#DC2626", "#DB2777", "#64748B"
     )
 
-    val goalUnits = listOf("Count", "Cup", "ml", "Minute", "Hour", "km", "Page")
+    val goalUnits = listOf("Count", "Cup", "Milliliter", "Minute", "Hour", "Kilometer", "Page")
 
     val quotes = listOf(
         "Show up every single day.",
