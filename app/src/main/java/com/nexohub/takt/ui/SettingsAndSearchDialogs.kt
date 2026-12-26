@@ -394,9 +394,8 @@ fun SettingsDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (isAr) "حفظ الحساب" else "Save Profile") }
                     }
-                }
 
-                6 -> {
+                    6 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -489,6 +488,7 @@ fun SettingsDialog(
                             ) { Text(if (isAr) "استيراد النص" else "Import Pasted JSON") }
                         }
                     }
+                }
                 }
             }
         }
