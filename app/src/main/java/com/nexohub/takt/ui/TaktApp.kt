@@ -48,6 +48,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.sp
+import com.nexohub.takt.widget.TaskReminderScheduler
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import android.content.Intent
@@ -77,6 +80,14 @@ fun TaktApp(
     var state by remember { mutableStateOf(repo.loadState()) }
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val act = ctx as? android.app.Activity
+        val remId = act?.intent?.getStringExtra("open_reminder_task_id")
+        if (!remId.isNullOrBlank()) {
+            state.tasks.find { it.id == remId }?.let { reminderPopupTask = it }
+            act.intent?.removeExtra("open_reminder_task_id")
+        }
+    }
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
 
@@ -134,7 +145,12 @@ fun TaktApp(
     var showAddFilterDialog by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var editingTagName by remember { mutableStateOf<String?>(null) }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var editingFolderName by remember { mutableStateOf<String?>(null) }
     var showDrawerAddMenu by remember { mutableStateOf(false) }
+    var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
+    var draggingListName by remember { mutableStateOf<String?>(null) }
+    var dragAccumY by remember { mutableStateOf(0f) }
 
     fun persist(next: TaktState) {
         state = next
@@ -428,10 +444,95 @@ fun TaktApp(
                                     }
                                 }
                             }
-                            items(state.lists) { ln ->
+                            // Collapsible Folders
+                            items(state.folders, key = { "folder_${it.name}" }) { folder ->
+                                var fMenu by remember { mutableStateOf(false) }
+                                val childLists = state.lists.filter { ln ->
+                                    state.listMetas.find { it.name == ln }?.folderName == folder.name
+                                }
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                persist(state.copy(folders = state.folders.map {
+                                                    if (it.name == folder.name) it.copy(collapsed = !it.collapsed) else it
+                                                }))
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            if (folder.collapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.Default.Folder, null, modifier = Modifier.size(16.dp), tint = TaktPurpleGlow)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(folder.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${childLists.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Box {
+                                            IconButton(onClick = { fMenu = true }, modifier = Modifier.size(26.dp)) {
+                                                Icon(Icons.Default.MoreVert, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            DropdownMenu(expanded = fMenu, onDismissRequest = { fMenu = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "إعادة تسمية" else "Rename") },
+                                                    onClick = { fMenu = false; editingFolderName = folder.name; showAddFolderDialog = true }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "حذف المجلد" else "Delete Folder", color = Color(0xFFEF4444)) },
+                                                    onClick = {
+                                                        fMenu = false
+                                                        persist(state.copy(
+                                                            folders = state.folders.filterNot { it.name == folder.name },
+                                                            listMetas = state.listMetas.map { if (it.folderName == folder.name) it.copy(folderName = "") else it }
+                                                        ))
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (!folder.collapsed) {
+                                        childLists.forEach { ln ->
+                                            val meta = state.listMetas.find { it.name == ln }
+                                            val cnt = state.tasks.count { !it.completed && !it.wontDo && it.listName == ln }
+                                            NavigationDrawerItem(
+                                                selected = activeListFilter == ln,
+                                                onClick = {
+                                                    activeListFilter = ln; activeSmartList = null; activeTagFilter = null; activeCustomFilter = null
+                                                    currentTab = AppTab.TASKS
+                                                    scope.launch { drawerState.close() }
+                                                },
+                                                modifier = Modifier.padding(start = 18.dp),
+                                                label = {
+                                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                        Text("${meta?.icon ?: "📋"}  $ln", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        if (state.settings.showSidebarCount && cnt > 0) {
+                                                            Text("$cnt", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Ungrouped Lists (Long-press drag & drop to reorder!)
+                            val folderNamesSet = state.folders.map { it.name }.toSet()
+                            val ungroupedLists = state.lists.filter { ln ->
+                                val fn = state.listMetas.find { it.name == ln }?.folderName ?: ""
+                                fn.isBlank() || fn !in folderNamesSet
+                            }
+                            items(ungroupedLists, key = { "list_$it" }) { ln ->
                                 val meta = state.listMetas.find { it.name == ln }
                                 val cnt = state.tasks.count { !it.completed && !it.wontDo && it.listName == ln }
                                 var lMenu by remember { mutableStateOf(false) }
+                                val isDragging = draggingListName == ln
                                 NavigationDrawerItem(
                                     selected = activeListFilter == ln,
                                     onClick = {
@@ -439,6 +540,44 @@ fun TaktApp(
                                         currentTab = AppTab.TASKS
                                         scope.launch { drawerState.close() }
                                     },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isDragging) TaktPurple.copy(alpha = 0.22f) else Color.Transparent)
+                                        .pointerInput(ln, state.lists) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = {
+                                                    draggingListName = ln
+                                                    dragAccumY = 0f
+                                                },
+                                                onDragEnd = {
+                                                    draggingListName = null
+                                                    dragAccumY = 0f
+                                                },
+                                                onDragCancel = {
+                                                    draggingListName = null
+                                                    dragAccumY = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragAccumY += dragAmount.y
+                                                    val threshold = 64f
+                                                    val curIdx = state.lists.indexOf(ln)
+                                                    if (curIdx >= 0 && dragAccumY > threshold && curIdx < state.lists.lastIndex) {
+                                                        val mutable = state.lists.toMutableList()
+                                                        mutable.removeAt(curIdx)
+                                                        mutable.add(curIdx + 1, ln)
+                                                        persist(state.copy(lists = mutable))
+                                                        dragAccumY = 0f
+                                                    } else if (curIdx > 0 && dragAccumY < -threshold) {
+                                                        val mutable = state.lists.toMutableList()
+                                                        mutable.removeAt(curIdx)
+                                                        mutable.add(curIdx - 1, ln)
+                                                        persist(state.copy(lists = mutable))
+                                                        dragAccumY = 0f
+                                                    }
+                                                }
+                                            )
+                                        },
                                     label = {
                                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                             Text("${meta?.icon ?: "📋"}  $ln", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -507,6 +646,11 @@ fun TaktApp(
                                     text = { Text(if (isAr) "وسم" else "Tag") },
                                     leadingIcon = { Icon(Icons.Default.Tag, null) },
                                     onClick = { showDrawerAddMenu = false; editingTagName = null; showAddTagDialog = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isAr) "مجلد" else "Folder") },
+                                    leadingIcon = { Icon(Icons.Default.Folder, null) },
+                                    onClick = { showDrawerAddMenu = false; editingFolderName = null; showAddFolderDialog = true }
                                 )
                             }
                         }
@@ -624,12 +768,7 @@ fun TaktApp(
                                     label = { Text(if (isAr) tab.labelAr else tab.labelEn, fontSize = 10.sp, maxLines = 1) }
                                 )
                             }
-                            NavigationBarItem(
-                                selected = showMoreSheet,
-                                onClick = { showMoreSheet = true },
-                                icon = { Icon(Icons.Default.MoreHoriz, contentDescription = "More") },
-                                label = { Text(if (isAr) "المزيد" else "More", fontSize = 10.sp) }
-                            )
+
                         }
                     }
                 }
@@ -1753,6 +1892,25 @@ fun TaktApp(
                             )
                         }
 
+                        var showEmojiPickerModal by remember { mutableStateOf(false) }
+                        if (showEmojiPickerModal) {
+                            TaktEmojiPickerDialog(
+                                isAr = isAr,
+                                defaultEmoji = "📋",
+                                onPick = { icon = it },
+                                onDismiss = { showEmojiPickerModal = false }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showEmojiPickerModal = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(icon, fontSize = 18.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isAr) "فتح منتقي الإيموجي الكامل" else "Open Full Emoji Picker", color = TaktPurpleGlow)
+                        }
+
                         // Emoji selector + Random / Reset
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1824,13 +1982,34 @@ fun TaktApp(
                             Text(if (isAr) (if (showMore) "أقل ▴" else "المزيد ▾") else (if (showMore) "Less ▴" else "More ▾"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (showMore) {
-                            OutlinedTextField(
-                                value = folderName,
-                                onValueChange = { folderName = it },
-                                label = { Text(if (isAr) "المجلد (اختياري)" else "Folder (optional)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            var folderExpanded by remember { mutableStateOf(false) }
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { folderExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Folder, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        folderName.ifBlank { if (isAr) "بدون مجلد" else "No Folder" },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(Icons.Default.ExpandMore, null)
+                                }
+                                DropdownMenu(expanded = folderExpanded, onDismissRequest = { folderExpanded = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (isAr) "بدون مجلد" else "None") },
+                                        onClick = { folderName = ""; folderExpanded = false }
+                                    )
+                                    state.folders.forEach { fl ->
+                                        DropdownMenuItem(
+                                            text = { Text(fl.name) },
+                                            onClick = { folderName = fl.name; folderExpanded = false }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1977,6 +2156,179 @@ fun TaktApp(
         }
 
         // Full-screen Add / Edit Tag Dialog (with duplicate validation & Parent Tag)
+        if (showAddFolderDialog) {
+            var fn by remember(editingFolderName) { mutableStateOf(editingFolderName ?: "") }
+            AlertDialog(
+                onDismissRequest = { showAddFolderDialog = false; editingFolderName = null },
+                title = {
+                    Text(if (editingFolderName == null) (if (isAr) "إضافة مجلد" else "Add Folder") else (if (isAr) "إعادة تسمية المجلد" else "Rename Folder"))
+                },
+                text = {
+                    OutlinedTextField(
+                        value = fn,
+                        onValueChange = { fn = it },
+                        label = { Text(if (isAr) "اسم المجلد" else "Folder name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                        onClick = {
+                            val trimmed = fn.trim()
+                            if (trimmed.isNotBlank()) {
+                                if (editingFolderName == null) {
+                                    if (state.folders.none { it.name.equals(trimmed, ignoreCase = true) }) {
+                                        persist(state.copy(folders = state.folders + FolderMeta(name = trimmed)))
+                                    }
+                                } else {
+                                    val old = editingFolderName!!
+                                    persist(state.copy(
+                                        folders = state.folders.map { if (it.name == old) it.copy(name = trimmed) else it },
+                                        listMetas = state.listMetas.map { if (it.folderName == old) it.copy(folderName = trimmed) else it }
+                                    ))
+                                }
+                            }
+                            showAddFolderDialog = false
+                            editingFolderName = null
+                        }
+                    ) { Text(if (editingFolderName == null) (if (isAr) "إضافة" else "Add") else (if (isAr) "حفظ" else "Save")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddFolderDialog = false; editingFolderName = null }) {
+                        Text(if (isAr) "إلغاء" else "Cancel")
+                    }
+                }
+            )
+        }
+
+        // TickTick-style Bottom-Anchored Reminder Card (in-place Snooze grid + Purple Complete)
+        reminderPopupTask?.let { rTask ->
+            var showSnoozeGrid by remember(rTask.id) { mutableStateOf(false) }
+            val is24hRem = is24HourEffective(ctx, state.settings.timeFormat)
+            val timeRangeStr = rTask.startMinutes?.let { sm ->
+                val endM = (sm + rTask.durationMinutes) % 1440
+                "${TaktDates.formatMinutes(sm, is24hRem)} - ${TaktDates.formatMinutes(endM, is24hRem)}"
+            } ?: ""
+            val dateStr = if (rTask.dueDateIso.isNotBlank()) TaktDates.friendlyDateLabel(rTask.dueDateIso, isAr) else ""
+
+            Dialog(
+                onDismissRequest = { reminderPopupTask = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { reminderPopupTask = null }
+                        .padding(horizontal = 12.dp, vertical = 18.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF1C1728),
+                        tonalElevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = false) {}
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (!showSnoozeGrid) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        listOf(dateStr, timeRangeStr).filter { it.isNotBlank() }.joinToString(", "),
+                                        color = TaktPurpleGlow,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(rTask.listName, color = Color.LightGray, fontSize = 12.sp)
+                                    Spacer(Modifier.width(8.dp))
+                                    IconButton(
+                                        onClick = {
+                                            focusLinkedTask = rTask
+                                            currentTab = AppTab.FOCUS
+                                            reminderPopupTask = null
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) { Icon(Icons.Default.Timer, null, tint = Color.LightGray, modifier = Modifier.size(18.dp)) }
+                                    IconButton(
+                                        onClick = { reminderPopupTask = null },
+                                        modifier = Modifier.size(28.dp)
+                                    ) { Icon(Icons.Default.Close, null, tint = Color.LightGray, modifier = Modifier.size(18.dp)) }
+                                }
+                                Text(rTask.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = { showSnoozeGrid = true },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2640)),
+                                        modifier = Modifier.weight(1f).height(46.dp),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
+                                    Button(
+                                        onClick = {
+                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) it.copy(completed = true) else it }))
+                                            reminderPopupTask = null
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                        modifier = Modifier.weight(1f).height(46.dp),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) { Text(if (isAr) "إتمام" else "Complete", color = Color.White) }
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { showSnoozeGrid = false }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.ArrowBack, null, tint = Color.White)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (isAr) "تأجيل التذكير" else "Snooze", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                                val snoozeOpts = listOf(
+                                    "15m" to 15L,
+                                    "30m" to 30L,
+                                    "1h" to 60L,
+                                    "3h" to 180L,
+                                    "Tomorrow" to 1440L,
+                                    "Next 2d" to 2880L
+                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    snoozeOpts.take(3).forEach { (lbl, mins) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF2D2640),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                TaskReminderScheduler.scheduleAt(ctx, rTask.id, rTask.title, System.currentTimeMillis() + mins * 60_000L)
+                                                reminderPopupTask = null
+                                            }
+                                        ) {
+                                            Text(lbl, color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 12.dp).wrapContentWidth(Alignment.CenterHorizontally))
+                                        }
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    snoozeOpts.drop(3).forEach { (lbl, mins) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF2D2640),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                TaskReminderScheduler.scheduleAt(ctx, rTask.id, rTask.title, System.currentTimeMillis() + mins * 60_000L)
+                                                reminderPopupTask = null
+                                            }
+                                        ) {
+                                            Text(lbl, color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 12.dp).wrapContentWidth(Alignment.CenterHorizontally))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (showAddTagDialog) {
             val editMeta = editingTagName?.let { nm -> state.tagMetas.find { it.name == nm } }
             var tagName by remember(editingTagName) { mutableStateOf(editingTagName ?: "") }

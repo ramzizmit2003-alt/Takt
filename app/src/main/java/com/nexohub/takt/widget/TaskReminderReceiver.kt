@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -51,6 +53,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     context, taskId.hashCode(),
                     Intent(context, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra("open_reminder_task_id", taskId)
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -85,6 +88,13 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .build()
 
                 nm.notify(taskId.hashCode(), notif)
+                // Play user-selected default phone notification sound if configured
+                runCatching {
+                    val customUriStr = repo.loadState().settings.customRingtoneUri
+                    val uri = if (customUriStr.isNotBlank()) Uri.parse(customUriStr)
+                        else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    if (uri != null) RingtoneManager.getRingtone(context, uri)?.play()
+                }
             }
         }
     }

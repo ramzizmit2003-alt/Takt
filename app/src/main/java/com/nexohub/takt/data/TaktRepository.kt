@@ -264,6 +264,8 @@ class TaktRepository(private val context: Context) {
             put("autoWeeklyHabitCsv", s.autoWeeklyHabitCsv)
             put("swipeLeftAction", s.swipeLeftAction)
             put("swipeRightAction", s.swipeRightAction)
+            put("customRingtoneUri", s.customRingtoneUri)
+            put("customRingtoneName", s.customRingtoneName)
             put("supabaseUrl", s.supabaseUrl)
             put("supabaseAnonKey", s.supabaseAnonKey)
         })
@@ -479,6 +481,8 @@ class TaktRepository(private val context: Context) {
             autoWeeklyHabitCsv = so.optBoolean("autoWeeklyHabitCsv", true),
             swipeLeftAction = so.optString("swipeLeftAction", "Delete"),
             swipeRightAction = so.optString("swipeRightAction", "Complete"),
+            customRingtoneUri = so.optString("customRingtoneUri", ""),
+            customRingtoneName = so.optString("customRingtoneName", ""),
             supabaseUrl = so.optString("supabaseUrl", ""),
             supabaseAnonKey = so.optString("supabaseAnonKey", "")
         )
@@ -494,7 +498,15 @@ class TaktRepository(private val context: Context) {
         return TaktState(
             tasks = tasks,
             lists = lists,
-            listMetas = listMetas,
+            listMetas = listMetas.ifEmpty {
+                listOf(
+                    ListMeta(name = "Inbox", icon = "📥", colorHex = "#7C3AED"),
+                    ListMeta(name = "Work", icon = "💼", colorHex = "#6366F1"),
+                    ListMeta(name = "Personal", icon = "🏠", colorHex = "#EC4899"),
+                    ListMeta(name = "Learning", icon = "📚", colorHex = "#F59E0B"),
+                    ListMeta(name = "Health", icon = "💪", colorHex = "#10B981")
+                )
+            },
             folders = folders,
             tags = tags,
             tagMetas = tagMetas,

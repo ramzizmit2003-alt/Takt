@@ -25,6 +25,10 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.OpenableColumns
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +57,24 @@ fun SettingsDialog(
     var importIsError by remember { mutableStateOf(false) }
     var lastImportedFile by remember { mutableStateOf("") }
     var showPasteFallback by remember { mutableStateOf(false) }
+
+    val ringtonePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            if (uri != null) {
+                val title = runCatching {
+                    RingtoneManager.getRingtone(ctx, uri)?.getTitle(ctx)
+                }.getOrNull() ?: "System Sound"
+                onUpdateSettings(s.copy(customRingtoneUri = uri.toString(), customRingtoneName = title))
+                runCatching { RingtoneManager.getRingtone(ctx, uri)?.play() }
+            } else {
+                onUpdateSettings(s.copy(customRingtoneUri = "", customRingtoneName = ""))
+            }
+        }
+    }
 
     val jsonFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -368,6 +390,46 @@ fun SettingsDialog(
                                 )
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, if (isAr) "اختر نغمة الهاتف" else "Choose Notification Sound")
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                        if (s.customRingtoneUri.isNotBlank()) {
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(s.customRingtoneUri))
+                                        }
+                                    }
+                                    runCatching { ringtonePicker.launch(intent) }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.MusicNote, null, tint = TaktPurple, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (isAr) "نغمة افتراضية من الهاتف" else "Phone Default Sound",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        s.customRingtoneName.ifBlank { if (isAr) "النغمة الافتراضية للنظام" else "System Default" },
+                                        fontSize = 12.sp,
+                                        color = TaktPurpleGlow
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
 
                     5 -> {
@@ -398,8 +460,7 @@ fun SettingsDialog(
                     6 -> {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .fillMaxWidth()
                             .padding(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

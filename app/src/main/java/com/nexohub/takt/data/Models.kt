@@ -270,6 +270,8 @@ data class TaktSettings(
     val autoWeeklyHabitCsv: Boolean = true,
     val swipeLeftAction: String = "Delete",
     val swipeRightAction: String = "Complete",
+    val customRingtoneUri: String = "",
+    val customRingtoneName: String = "",
     val supabaseUrl: String = "",
     val supabaseAnonKey: String = ""
 )
@@ -277,7 +279,13 @@ data class TaktSettings(
 data class TaktState(
     val tasks: List<TaskItem> = emptyList(),
     val lists: List<String> = listOf("Inbox", "Work", "Personal", "Learning", "Health"),
-    val listMetas: List<ListMeta> = emptyList(),
+    val listMetas: List<ListMeta> = listOf(
+        ListMeta(name = "Inbox", icon = "📥", colorHex = "#7C3AED"),
+        ListMeta(name = "Work", icon = "💼", colorHex = "#6366F1"),
+        ListMeta(name = "Personal", icon = "🏠", colorHex = "#EC4899"),
+        ListMeta(name = "Learning", icon = "📚", colorHex = "#F59E0B"),
+        ListMeta(name = "Health", icon = "💪", colorHex = "#10B981")
+    ),
     val folders: List<FolderMeta> = emptyList(),
     val tags: List<String> = emptyList(),
     val tagMetas: List<TagMeta> = emptyList(),
