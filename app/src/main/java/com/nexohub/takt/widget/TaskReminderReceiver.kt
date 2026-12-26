@@ -162,7 +162,23 @@ object TaskReminderScheduler {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            am.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+            val canExact = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                am.canScheduleExactAlarms()
+            try {
+                if (canExact && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                }
+            } catch (_: SecurityException) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                }
+            }
         }
     }
 }
