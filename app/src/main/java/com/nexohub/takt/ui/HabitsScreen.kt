@@ -67,6 +67,7 @@ fun HabitsScreen(
     var showGallery by remember { mutableStateOf(false) }
     var editingHabit by remember { mutableStateOf<HabitItem?>(null) }
     var logPopupHabit by remember { mutableStateOf<HabitItem?>(null) }
+    var achievedHabit by remember { mutableStateOf<HabitItem?>(null) }
     var detailsHabit by remember { mutableStateOf<HabitItem?>(null) }
     var showSettingsMenu by remember { mutableStateOf(false) }
     var collapsedSections by remember { mutableStateOf(setOf<String>()) }
@@ -331,8 +332,14 @@ fun HabitsScreen(
                                                     )
                                                     .clickable {
                                                         onToggleHabitDate(habit.id, selectedDateIso)
-                                                        if (!doneToday && habit.autoPopupLog) {
-                                                            logPopupHabit = habit
+                                                        if (!doneToday) {
+                                                            if (habit.autoPopupLog) {
+                                                                logPopupHabit = habit
+                                                            } else {
+                                                                achievedHabit = habit.copy(
+                                                                    completedDates = (habit.completedDates + selectedDateIso).distinct()
+                                                                )
+                                                            }
                                                         }
                                                     },
                                                 contentAlignment = Alignment.Center
@@ -439,16 +446,34 @@ fun HabitsScreen(
         )
     }
 
+    achievedHabit?.let { h ->
+        HabitAchievedDialog(
+            habit = h,
+            isAr = isAr,
+            onAddLog = {
+                achievedHabit = null
+                logPopupHabit = h
+            },
+            onDismiss = { achievedHabit = null }
+        )
+    }
+
     detailsHabit?.let { h ->
         val fresh = habits.firstOrNull { it.id == h.id } ?: h
-        HabitDetailsDialog(
+        HabitDetailsFullScreen(
             habit = fresh,
             selectedDateIso = selectedDateIso,
             isAr = isAr,
+            onToggleDate = { iso -> onToggleHabitDate(fresh.id, iso) },
             onToggleSkip = { onSkipHabitDate(fresh.id, selectedDateIso) },
+            onOpenAddLog = { logPopupHabit = fresh },
             onEdit = {
                 detailsHabit = null
                 editingHabit = fresh
+            },
+            onDelete = {
+                detailsHabit = null
+                onDeleteHabit(fresh.id)
             },
             onDismiss = { detailsHabit = null }
         )
@@ -508,125 +533,614 @@ private fun HabitLogMoodDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private fun formatReminder12h(hhMm: String): String {
+    val parts = hhMm.trim().split(":")
+    if (parts.size != 2) return hhMm
+    val h24 = parts[0].toIntOrNull() ?: return hhMm
+    val m = parts[1].toIntOrNull() ?: return hhMm
+    val suffix = if (h24 >= 12) "pm" else "am"
+    val h12 = when {
+        h24 == 0 -> 12
+        h24 > 12 -> h24 - 12
+        else -> h24
+    }
+    return String.format(Locale.US, "%d:%02d%s", h12, m, suffix)
+}
+
+private fun computeBestStreak(completedDates: List<String>, skippedDates: List<String>): Int {
+    val completed = completedDates.toSet()
+    val skipped = skippedDates.toSet()
+    val all = (completed + skipped).sorted()
+    if (all.isEmpty()) return 0
+    var best = 0
+    var current = 0
+    var prevCal: Calendar? = null
+    for (iso in all) {
+        val cal = TaktDates.fromIso(iso) ?: continue
+        val isGap = if (prevCal == null) {
+            false
+        } else {
+            val expected = (prevCal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
+            TaktDates.toIso(expected) != iso
+        }
+        if (isGap) {
+            current = if (iso in completed) 1 else 0
+        } else if (iso in completed) {
+            current += 1
+        }
+        if (current > best) best = current
+        prevCal = cal
+    }
+    return best
+}
+
 @Composable
-private fun HabitDetailsDialog(
+private fun HabitAchievedDialog(
     habit: HabitItem,
-    selectedDateIso: String,
     isAr: Boolean,
-    onToggleSkip: () -> Unit,
-    onEdit: () -> Unit,
+    onAddLog: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val last30 = (29 downTo 0).map { TaktDates.offsetFromTodayIso(-it) }
-    val skippedToday = selectedDateIso in habit.skippedDates
+    val totalCheckins = habit.completedDates.distinct().size
     val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
-    val totalDays = habit.completedDates.distinct().size
+    val bestStreak = computeBestStreak(habit.completedDates, habit.skippedDates).coerceAtLeast(streak)
+    val accent = parseHexColor(habit.monogramColorHex)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(habit.monogramLetter.ifBlank { habit.icon }, fontSize = 22.sp)
-                Text(habit.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (habit.quote.isNotBlank()) {
-                    Text(habit.quote, fontSize = 13.sp, color = TaktPurpleGlow)
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    if (isAr) "تم الإنجاز!" else "Achieved",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TaktPurpleGlow
+                )
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.2f))
+                        .border(2.dp, accent, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (habit.monogramLetter.isNotBlank()) {
+                        Text(habit.monogramLetter.take(1).uppercase(), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = accent)
+                    } else {
+                        Text(habit.icon, fontSize = 32.sp)
+                    }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    habit.name,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                if (habit.quote.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        habit.quote,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$totalCheckins", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
+                            Text(if (isAr) "الإجمالي" else "Total", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$bestStreak", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
+                            Text(if (isAr) "أفضل سلسلة" else "Best Streak", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("$streak", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
+                            Text(if (isAr) "السلسلة" else "Streak", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    OutlinedButton(
+                        onClick = onAddLog,
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("$streak", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
-                            Text(if (isAr) "السلسلة الحالية" else "Current Streak", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(if (isAr) "ملاحظة" else "Add Log")
                     }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("$totalDays", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
-                            Text(if (isAr) "إجمالي الأيام" else "Total Days", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                if (habit.reminders.isNotEmpty()) {
-                    Text(
-                        (if (isAr) "التذكيرات: " else "Reminders: ") + habit.reminders.joinToString(", "),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = onToggleSkip,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        when {
-                            skippedToday && isAr -> "إلغاء التخطي لهذا اليوم"
-                            skippedToday -> "Undo Skip for $selectedDateIso"
-                            isAr -> "تخطي هذا اليوم"
-                            else -> "Skip $selectedDateIso"
-                        }
-                    )
-                }
-                Text(
-                    if (isAr) "آخر 30 يوماً" else "Last 30 days",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    last30.forEach { iso ->
-                        val color = when {
-                            iso in habit.completedDates -> TaktPurple
-                            iso in habit.skippedDates -> Color(0xFF64748B)
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(color)
-                        )
-                    }
-                }
-                if (habit.logs.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text(if (isAr) "آخر الملاحظات:" else "Recent logs:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    habit.logs.takeLast(3).reversed().forEach { log ->
-                        Text("${log.dateIso}: ${log.note.ifBlank { "Mood ${log.mood}/5" }}", fontSize = 12.sp)
+                        Text(if (isAr) "تم" else "Done")
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onEdit) { Text(if (isAr) "تعديل" else "Edit") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (isAr) "إغلاق" else "Close") }
         }
-    )
+    }
+}
+
+@Composable
+private fun HabitDetailsFullScreen(
+    habit: HabitItem,
+    selectedDateIso: String,
+    isAr: Boolean,
+    onToggleDate: (String) -> Unit,
+    onToggleSkip: () -> Unit,
+    onOpenAddLog: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var monthOffset by remember { mutableIntStateOf(0) }
+    var showOverflow by remember { mutableStateOf(false) }
+    var showBestStreak by remember { mutableStateOf(false) }
+
+    val monthCal = remember(monthOffset) {
+        TaktDates.todayCalendar().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, monthOffset)
+        }
+    }
+    val monthName = remember(monthCal) {
+        monthCal.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale.US) ?: ""
+    }
+    val monthPrefix = remember(monthCal) {
+        String.format(Locale.US, "%04d-%02d", monthCal.get(Calendar.YEAR), monthCal.get(Calendar.MONTH) + 1)
+    }
+    val daysInMonth = monthCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val firstDowOffset = monthCal.get(Calendar.DAY_OF_WEEK) - 1
+
+    val todayIso = TaktDates.todayIso()
+    val completedSet = habit.completedDates.toSet()
+    val skippedSet = habit.skippedDates.toSet()
+    val totalCheckins = completedSet.size
+    val monthlyCheckins = completedSet.count { it.startsWith(monthPrefix) }
+    val todayDayOfMonth = remember(monthPrefix, todayIso) {
+        if (todayIso.startsWith(monthPrefix)) {
+            todayIso.takeLast(2).toIntOrNull()?.coerceAtLeast(1) ?: daysInMonth
+        } else daysInMonth
+    }
+    val monthlyRate = if (todayDayOfMonth > 0) ((monthlyCheckins * 100f) / todayDayOfMonth).toInt().coerceIn(0, 100) else 0
+    val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
+    val bestStreak = computeBestStreak(habit.completedDates, habit.skippedDates).coerceAtLeast(streak)
+    val monthLogs = habit.logs.filter { it.dateIso.startsWith(monthPrefix) }.sortedByDescending { it.dateIso }
+    val skippedSelected = selectedDateIso in skippedSet
+    val moodEmojis = listOf("😣", "😕", "😐", "🙂", "😄")
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Top Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text(
+                        habit.name,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit")
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflow = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More")
+                        }
+                        DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when {
+                                            skippedSelected && isAr -> "إلغاء التخطي"
+                                            skippedSelected -> "Undo Skip"
+                                            isAr -> "تخطي اليوم"
+                                            else -> "Skip Day"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Default.FastForward, null) },
+                                onClick = {
+                                    showOverflow = false
+                                    onToggleSkip()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "إضافة ملاحظة مزاج" else "Add Habit Log") },
+                                leadingIcon = { Icon(Icons.Default.Mood, null) },
+                                onClick = {
+                                    showOverflow = false
+                                    onOpenAddLog()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "حذف العادة" else "Delete Habit", color = Color(0xFFEF4444)) },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFEF4444)) },
+                                onClick = {
+                                    showOverflow = false
+                                    onDelete()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Goal Progress Header Card (when goalDays > 0)
+                    if (habit.goalDays > 0) {
+                        val remaining = (habit.goalDays - totalCheckins).coerceAtLeast(0)
+                        val progress = (totalCheckins.toFloat() / habit.goalDays.toFloat()).coerceIn(0f, 1f)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "$totalCheckins/${habit.goalDays}",
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (isAr) "متبقي $remaining يوم" else "$remaining days left",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 2.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        color = TaktPurple,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                    )
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (remaining == 0) TaktPurple else MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = if (remaining == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Interactive Monthly Calendar Card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { monthOffset-- }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.ChevronLeft, null)
+                                }
+                                Text(
+                                    monthName,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { monthOffset++ }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.ChevronRight, null)
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach { d ->
+                                    Text(
+                                        d,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            val totalCells = firstDowOffset + daysInMonth
+                            val rows = (totalCells + 6) / 7
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (r in 0 until rows) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        for (c in 0 until 7) {
+                                            val cell = r * 7 + c
+                                            val day = cell - firstDowOffset + 1
+                                            if (day in 1..daysInMonth) {
+                                                val dc = (monthCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, day) }
+                                                val iso = TaktDates.toIso(dc)
+                                                val done = iso in completedSet
+                                                val skipped = iso in skippedSet
+                                                val isToday = iso == todayIso
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                        .padding(3.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            when {
+                                                                done -> TaktPurple
+                                                                skipped -> Color(0xFF64748B)
+                                                                isToday -> TaktPurple.copy(alpha = 0.22f)
+                                                                else -> Color.Transparent
+                                                            }
+                                                        )
+                                                        .noRippleClickable { onToggleDate(iso) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        "$day",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (done || isToday) FontWeight.Bold else FontWeight.Normal,
+                                                        color = when {
+                                                            done || skipped -> Color.White
+                                                            isToday -> TaktPurpleGlow
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                }
+                                            } else {
+                                                Spacer(Modifier.weight(1f).aspectRatio(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2x2 Check-ins Statistics Card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                if (isAr) "إحصائيات الإنجاز" else "Check-ins Statistics",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                HabitStatTile(
+                                    label = if (isAr) "هذا الشهر" else "Monthly check-ins",
+                                    value = if (isAr) "$monthlyCheckins يوم" else "$monthlyCheckins Day${if (monthlyCheckins == 1) "" else "s"}",
+                                    icon = Icons.Default.CheckCircle,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                HabitStatTile(
+                                    label = if (isAr) "الإجمالي" else "Total check-ins",
+                                    value = if (isAr) "$totalCheckins يوم" else "$totalCheckins Day${if (totalCheckins == 1) "" else "s"}",
+                                    icon = Icons.Default.DoneAll,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                HabitStatTile(
+                                    label = if (isAr) "نسبة الشهر" else "Monthly rate",
+                                    value = "$monthlyRate %",
+                                    icon = Icons.Default.PieChart,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                HabitStatTile(
+                                    label = if (showBestStreak) {
+                                        if (isAr) "أفضل سلسلة ⇄" else "Best Streak ⇄"
+                                    } else {
+                                        if (isAr) "السلسلة ⇄" else "Streak ⇄"
+                                    },
+                                    value = if (showBestStreak) {
+                                        if (isAr) "$bestStreak يوم" else "$bestStreak Day${if (bestStreak == 1) "" else "s"}"
+                                    } else {
+                                        if (isAr) "$streak يوم" else "$streak Day${if (streak == 1) "" else "s"}"
+                                    },
+                                    icon = Icons.Default.LocalFireDepartment,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .noRippleClickable { showBestStreak = !showBestStreak }
+                                )
+                            }
+                        }
+                    }
+
+                    // Reminders / Quote subtle info if present
+                    if (habit.quote.isNotBlank() || habit.reminders.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (habit.quote.isNotBlank()) {
+                                    Text(habit.quote, fontSize = 13.sp, color = TaktPurpleGlow)
+                                }
+                                if (habit.reminders.isNotEmpty()) {
+                                    Text(
+                                        (if (isAr) "التذكيرات: " else "Reminders: ") +
+                                            habit.reminders.joinToString(", ") { formatReminder12h(it) },
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Habit Log on <Month>
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (isAr) "سجل العادة — $monthName" else "Habit Log on $monthName",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    if (isAr) "+ إضافة" else "+ Add",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TaktPurpleGlow,
+                                    modifier = Modifier.noRippleClickable { onOpenAddLog() }
+                                )
+                            }
+                            if (monthLogs.isEmpty()) {
+                                Text(
+                                    if (isAr) "لا توجد ملاحظات مسجلة لهذا الشهر بعد" else "No check-in thoughts to share this month yet",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            } else {
+                                monthLogs.forEach { log ->
+                                    val moodChar = moodEmojis.getOrElse((log.mood - 1).coerceIn(0, 4)) { "🙂" }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                "${TaktDates.friendlyDateLabel(log.dateIso, isAr, false)} ${TaktDates.shortDayName(log.dateIso)}",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(moodChar, fontSize = 16.sp)
+                                        }
+                                        if (log.note.isNotBlank()) {
+                                            Text(log.note, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitStatTile(
+    label: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, contentDescription = null, tint = TaktPurpleGlow, modifier = Modifier.size(15.dp))
+                Text(
+                    label,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 @Composable
@@ -1297,7 +1811,7 @@ private fun HabitCreatorWizardDialog(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Text(timeStr, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                Text(formatReminder12h(timeStr), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                                 Icon(
                                                     Icons.Default.Close,
                                                     contentDescription = "Remove",
@@ -1499,7 +2013,7 @@ private fun HabitCreatorWizardDialog(
     }
 
     if (showReminderPicker) {
-        val tpState = rememberTimePickerState(initialHour = 14, initialMinute = 0, is24Hour = true)
+        val tpState = rememberTimePickerState(initialHour = 14, initialMinute = 0, is24Hour = false)
         AlertDialog(
             onDismissRequest = { showReminderPicker = false },
             title = { Text(if (isAr) "الوقت" else "Time") },
