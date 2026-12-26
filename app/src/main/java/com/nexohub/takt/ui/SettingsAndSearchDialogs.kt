@@ -431,6 +431,119 @@ fun SettingsDialog(
                                 Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        val permCtx = androidx.compose.ui.platform.LocalContext.current
+                        val canOverlay = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
+                            android.provider.Settings.canDrawOverlays(permCtx)
+                        val canExact = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                            (permCtx.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager).canScheduleExactAlarms()
+                        Text(
+                            if (isAr) "صلاحيات التذكير والاختبار" else "Reminder Permissions & Test",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TaktPurpleGlow
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                runCatching {
+                                    permCtx.startActivity(
+                                        android.content.Intent(
+                                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${permCtx.packageName}")
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (isAr) "الظهور فوق التطبيقات (Appear on top)" else "Appear on top", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (canOverlay) (if (isAr) "مفعّلة" else "Allowed") else (if (isAr) "غير مفعّلة — اضغط للتفعيل" else "Off — tap to enable"),
+                                        fontSize = 12.sp,
+                                        color = if (canOverlay) Color(0xFF10B981) else Color(0xFFEF4444)
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    runCatching {
+                                        permCtx.startActivity(
+                                            android.content.Intent(
+                                                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                                Uri.parse("package:${permCtx.packageName}")
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            ) {
+                                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(if (isAr) "المنبّهات الدقيقة (Alarms & Reminders)" else "Alarms & Reminders", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (canExact) (if (isAr) "مفعّلة" else "Allowed") else (if (isAr) "غير مفعّلة — اضغط للتفعيل" else "Off — tap to enable"),
+                                            fontSize = 12.sp,
+                                            color = if (canExact) Color(0xFF10B981) else Color(0xFFEF4444)
+                                        )
+                                    }
+                                    Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                runCatching {
+                                    permCtx.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, permCtx.packageName)
+                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (isAr) "فئات الإشعارات (Notification categories)" else "Notification Categories", fontWeight = FontWeight.SemiBold)
+                                    Text(if (isAr) "فتح إعدادات قنوات Pomo و Task" else "Open Pomo & Task channel settings", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                com.nexohub.takt.widget.TaskReminderScheduler.ensureAllChannels(permCtx)
+                                com.nexohub.takt.widget.TaskReminderScheduler.scheduleAt(
+                                    permCtx,
+                                    "takt_test_reminder_5s",
+                                    if (isAr) "تجربة تذكير Takt" else "Takt Test Reminder",
+                                    System.currentTimeMillis() + 5_000L
+                                )
+                                android.widget.Toast.makeText(
+                                    permCtx,
+                                    if (isAr) "سيظهر الإشعار خلال 5 ثوانٍ" else "Test reminder scheduled in 5s",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (isAr) "اختبار الإشعار والبطاقة (بعد 5 ثوانٍ)" else "Test Reminder & Popup (5s)", color = Color.White)
+                        }
                     }
 
                     5 -> {

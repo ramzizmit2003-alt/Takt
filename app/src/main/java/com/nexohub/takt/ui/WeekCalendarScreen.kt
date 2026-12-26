@@ -1690,7 +1690,8 @@ fun WeekCalendarScreen(
                                     dueDateIso = draft.dateIso,
                                     isAllDay = false,
                                     startMinutes = draft.startMin,
-                                    durationMinutes = draft.durationMin
+                                    durationMinutes = draft.durationMin,
+                                    reminder = ReminderOption.ON_TIME
                                 )
                                 keyboardController?.hide()
                                 quickAddDraft = null
@@ -1751,7 +1752,8 @@ fun WeekCalendarScreen(
                                             dueDateIso = draft.dateIso,
                                             isAllDay = false,
                                             startMinutes = draft.startMin,
-                                            durationMinutes = draft.durationMin
+                                            durationMinutes = draft.durationMin,
+                                            reminder = ReminderOption.ON_TIME
                                         )
                                     )
                                 }

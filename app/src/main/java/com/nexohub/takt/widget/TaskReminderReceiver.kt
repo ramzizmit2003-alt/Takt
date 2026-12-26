@@ -97,6 +97,10 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .build()
 
                 nm.notify(taskId.hashCode(), notif)
+                // If user granted 'Appear on top' (SYSTEM_ALERT_WINDOW), open ReminderPopupActivity immediately over any app
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(context)) {
+                    runCatching { context.startActivity(popupIntent) }
+                }
                 // Play user-selected default phone notification sound if configured
                 runCatching {
                     val customUriStr = repo.loadState().settings.customRingtoneUri
