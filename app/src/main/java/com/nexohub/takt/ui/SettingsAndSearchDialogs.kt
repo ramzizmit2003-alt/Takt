@@ -36,6 +36,7 @@ fun SettingsDialog(
     onDismiss: () -> Unit
 ) {
     val s = state.settings
+    val ctx = LocalContext.current
     val isAr = s.language == "ar"
     var section by remember { mutableIntStateOf(0) } // 0=Main, 1=TabBar, 2=Display, 3=DateTime, 4=Alerts, 5=Profile
     var showImportDialog by remember { mutableStateOf(false) }
@@ -258,6 +259,40 @@ fun SettingsDialog(
                         }
                         ToggleRow(if (isAr) "تذكير مستمر (كل 5 د)" else "Constant Reminder", s.constantReminderEnabled) {
                             onUpdateSettings(s.copy(constantReminderEnabled = it))
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        Text(
+                            if (isAr) "هل التذكيرات لا تعمل؟" else "Reminders Not Working?",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TaktPurpleGlow,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                        SettingsRow(Icons.Default.BatterySaver, if (isAr) "تجاهل تحسين البطارية" else "Ignore Battery Optimization") {
+                            runCatching {
+                                ctx.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        SettingsRow(Icons.Default.SettingsApplications, if (isAr) "إعدادات التطبيق والتشغيل التلقائي" else "App & Autostart Settings") {
+                            runCatching {
+                                ctx.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:${ctx.packageName}")
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        SettingsRow(Icons.Default.DoNotDisturbOff, if (isAr) "إيقاف وضع عدم الإزعاج" else "Do Not Disturb Settings") {
+                            runCatching {
+                                ctx.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
                         }
                         ToggleRow(if (isAr) "اهتزاز لمسي (Haptics)" else "App Haptics", s.appHaptics) {
                             onUpdateSettings(s.copy(appHaptics = it))

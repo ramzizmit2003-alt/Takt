@@ -281,7 +281,7 @@ fun WeekCalendarScreen(
 
     val commitTimeEdit: (TaskItem, String, Int, Int) -> Unit = { t, dateIso, startMin, durMin ->
         val safeStart = startMin.coerceIn(0, 1425)
-        val safeDur = durMin.coerceIn(15, 720)
+        val safeDur = durMin.coerceIn(15, 1440)
         if (t.repeatRule != RepeatRule.NONE && (dateIso != t.dueDateIso || safeStart != t.startMinutes || safeDur != t.durationMinutes)) {
             pendingRecurringEdit = PendingTimeEdit(t, dateIso, safeStart, safeDur)
         } else {
@@ -358,7 +358,7 @@ fun WeekCalendarScreen(
                     dueDateIso = targetIso,
                     isAllDay = false,
                     startMinutes = targetMin,
-                    durationMinutes = dragging.durationMinutes.coerceIn(30, 720)
+                    durationMinutes = dragging.durationMinutes.coerceIn(30, 1440)
                 )
             )
         }
@@ -1063,7 +1063,7 @@ fun WeekCalendarScreen(
                                             if (arrangeDraggingTask != null && arrangeDragPreviewIso == iso) {
                                                 val dt = arrangeDraggingTask!!
                                                 val s = arrangeDragPreviewMin.coerceIn(0, 1425)
-                                                val dur = dt.durationMinutes.coerceIn(30, 720)
+                                                val dur = dt.durationMinutes.coerceIn(30, 1440)
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -1102,7 +1102,7 @@ fun WeekCalendarScreen(
                                                 val isEditing = activeEditTaskId == t.id
                                                 val isSelected = selectedTaskId == t.id
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
-                                                val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 720)
+                                                val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
                                                 val topDp = hourHeight * (start / 60f)
                                                 val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(24.dp)
 
@@ -1159,13 +1159,13 @@ fun WeekCalendarScreen(
                                                                         var moved = false
                                                                         var fDate = t.dueDateIso
                                                                         var fStart = t.startMinutes ?: 0
-                                                                        var fDur = t.durationMinutes.coerceIn(15, 720)
+                                                                        var fDur = t.durationMinutes.coerceIn(15, 1440)
                                                                         try {
                                                                             selectedTaskId = t.id
                                                                             activeEditTaskId = t.id
                                                                             editDraftDateIso = t.dueDateIso
                                                                             editDraftStartMin = t.startMinutes ?: 0
-                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                             var cumDx = 0f
                                                                             var cumDy = 0f
                                                                             while (true) {
@@ -1237,13 +1237,13 @@ fun WeekCalendarScreen(
                                                                             activeEditTaskId = t.id
                                                                             editDraftDateIso = t.dueDateIso
                                                                             editDraftStartMin = t.startMinutes ?: 0
-                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                         },
                                                                         onDrag = { change, dragAmount ->
                                                                             change.consume()
                                                                             cumDy += dragAmount.y
                                                                             val origStart = t.startMinutes ?: 0
-                                                                            val origEnd = origStart + t.durationMinutes.coerceIn(15, 720)
+                                                                            val origEnd = origStart + t.durationMinutes.coerceIn(15, 1440)
                                                                             val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
                                                                             val newStart = (origStart + deltaMin).coerceIn(0, (origEnd - 15).coerceAtLeast(0))
                                                                             editDraftStartMin = newStart
@@ -1277,12 +1277,12 @@ fun WeekCalendarScreen(
                                                                             activeEditTaskId = t.id
                                                                             editDraftDateIso = t.dueDateIso
                                                                             editDraftStartMin = t.startMinutes ?: 0
-                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                         },
                                                                         onDrag = { change, dragAmount ->
                                                                             change.consume()
                                                                             cumDy += dragAmount.y
-                                                                            val origDur = t.durationMinutes.coerceIn(15, 720)
+                                                                            val origDur = t.durationMinutes.coerceIn(15, 1440)
                                                                             val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
                                                                             val maxDur = (1440 - editDraftStartMin).coerceAtLeast(15)
                                                                             editDraftDurationMin = (origDur + deltaMin).coerceIn(15, maxDur)
@@ -1311,7 +1311,7 @@ fun WeekCalendarScreen(
                                 }
                                 if (selTask != null && activeEditTaskId == null) {
                                     val taskStartMin = (selTask.startMinutes ?: 0).coerceIn(0, 1425)
-                                    val taskDurMin = selTask.durationMinutes.coerceIn(15, 720)
+                                    val taskDurMin = selTask.durationMinutes.coerceIn(15, 1440)
                                     val taskTopDp = hourHeight * (taskStartMin / 60f)
                                     val taskHeightDp = (hourHeight * (taskDurMin / 60f)).coerceAtLeast(24.dp)
                                     val barY = if (taskTopDp < 60.dp) {

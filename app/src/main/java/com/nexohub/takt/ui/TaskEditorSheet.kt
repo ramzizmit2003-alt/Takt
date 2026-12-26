@@ -593,7 +593,7 @@ fun TaskEditorSheet(
         InteractiveTimelineDialog(
             dateIso = task.dueDateIso.ifBlank { TaktDates.todayIso() },
             initialStartMin = task.startMinutes ?: 9 * 60,
-            initialDurationMin = task.durationMinutes.coerceIn(15, 720),
+            initialDurationMin = task.durationMinutes.coerceIn(15, 1440),
             is24h = is24h,
             onConfirm = { s, d ->
                 updateTask(
@@ -639,7 +639,7 @@ internal fun DateDurationSheet(
     var endDateIso by remember { mutableStateOf(task.endDateIso.ifBlank { dateIso }) }
     var isAllDay by remember { mutableStateOf(task.isAllDay) }
     var startMin by remember { mutableIntStateOf(task.startMinutes ?: 15 * 60) }
-    var durMin by remember { mutableIntStateOf(task.durationMinutes.coerceIn(15, 720)) }
+    var durMin by remember { mutableIntStateOf(task.durationMinutes.coerceIn(15, 1440)) }
     var reminder by remember { mutableStateOf(task.reminder) }
     var constantRem by remember { mutableStateOf(task.constantReminder) }
     var repeatRule by remember { mutableStateOf(task.repeatRule) }

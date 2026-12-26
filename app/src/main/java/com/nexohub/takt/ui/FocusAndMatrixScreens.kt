@@ -29,10 +29,21 @@ import androidx.compose.ui.unit.sp
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 // ==========================================
-// EISENHOWER MATRIX (Q1-Q4, Priority Sync)
+// EISENHOWER MATRIX (Drag & Drop, Full View)
 // ==========================================
 @Composable
 fun MatrixScreen(
@@ -43,22 +54,55 @@ fun MatrixScreen(
     onQuickAddInQuadrant: (String, Quadrant) -> Unit,
     onEditTask: (TaskItem) -> Unit
 ) {
+    val ctx = LocalContext.current
     val isAr = settings.language == "ar"
+    val is24h = is24HourEffective(ctx, settings.timeFormat)
+    val todayIso = TaktDates.todayIso()
     var showCompleted by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var quickText by remember { mutableStateOf("") }
     var quickQuadrant by remember { mutableStateOf(Quadrant.DO_FIRST) }
     var showQuickBar by remember { mutableStateOf(false) }
     var movePickerTask by remember { mutableStateOf<TaskItem?>(null) }
+    var expandedQuadrant by remember { mutableStateOf<Quadrant?>(null) }
+
+    // Direct Drag & Drop state across quadrants
+    val quadrantBounds = remember { mutableStateMapOf<Quadrant, Rect>() }
+    var draggingTask by remember { mutableStateOf<TaskItem?>(null) }
+    var dragRootPos by remember { mutableStateOf(Offset.Zero) }
+    var hoverQuadrant by remember { mutableStateOf<Quadrant?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            draggingTask = null
+            hoverQuadrant = null
+        }
+    }
+
+    fun formatMatrixTaskSub(t: TaskItem): String {
+        if (t.dueDateIso.isBlank()) return ""
+        val day = TaktDates.friendlyDateLabel(t.dueDateIso, isAr, false)
+        return if (!t.isAllDay && t.startMinutes != null) {
+            val s = TaktDates.formatMinutes(t.startMinutes, is24h)
+            val e = TaktDates.formatMinutes((t.startMinutes + t.durationMinutes).coerceAtMost(1440), is24h)
+            "$day, $s - $e"
+        } else day
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Header
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(if (isAr) "المصفوفة" else "Matrix", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (isAr) "المصفوفة" else "Matrix",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Spacer(Modifier.weight(1f))
                 Box {
                     IconButton(onClick = { showMenu = true }) {
@@ -66,8 +110,19 @@ fun MatrixScreen(
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text(if (showCompleted) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
-                            onClick = { showCompleted = !showCompleted; showMenu = false }
+                            text = {
+                                Text(
+                                    if (showCompleted) {
+                                        if (isAr) "إخفاء المكتملة" else "Hide Completed"
+                                    } else {
+                                        if (isAr) "إظهار المكتملة" else "Show Completed"
+                                    }
+                                )
+                            },
+                            onClick = {
+                                showCompleted = !showCompleted
+                                showMenu = false
+                            }
                         )
                     }
                 }
@@ -75,7 +130,9 @@ fun MatrixScreen(
 
             // 2x2 Quadrant Grid
             Column(
-                modifier = Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val rows = listOf(
@@ -84,24 +141,42 @@ fun MatrixScreen(
                 )
                 rows.forEach { pair ->
                     Row(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         pair.forEach { q ->
                             val qColor = quadrantColor(q)
+                            val isHover = draggingTask != null && hoverQuadrant == q
                             val qTasks = tasks.filter {
                                 !it.wontDo && it.quadrant == q && (showCompleted || !it.completed)
                             }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = qColor.copy(alpha = 0.08f),
+                                color = if (isHover) qColor.copy(alpha = 0.22f) else qColor.copy(alpha = 0.08f),
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .border(1.dp, qColor.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                                    .onGloballyPositioned { coords ->
+                                        quadrantBounds[q] = coords.boundsInRoot()
+                                    }
+                                    .border(
+                                        width = if (isHover) 2.dp else 1.dp,
+                                        color = if (isHover) qColor else qColor.copy(alpha = 0.28f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
                             ) {
                                 Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Tappable Header -> Opens Quadrant Full View
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .noRippleClickable { expandedQuadrant = q }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(q.roman, color = qColor, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(
@@ -124,45 +199,105 @@ fun MatrixScreen(
                                         )
                                     }
                                     Spacer(Modifier.height(6.dp))
-                                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(qTasks, key = { it.id }) { t ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(MaterialTheme.colorScheme.surface)
-                                                    .clickable { onEditTask(t) }
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Box(
+                                    if (qTasks.isEmpty()) {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                if (isAr) "لا توجد مهام" else "No Tasks",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                            )
+                                        }
+                                    } else {
+                                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            items(qTasks, key = { it.id }) { t ->
+                                                var itemRootOrigin by remember { mutableStateOf(Offset.Zero) }
+                                                val sub = formatMatrixTaskSub(t)
+                                                val isBeingDragged = draggingTask?.id == t.id
+                                                val isOverdue = t.dueDateIso.isNotBlank() && t.dueDateIso < todayIso && !t.completed
+                                                Row(
                                                     modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(if (t.completed) qColor else Color.Transparent)
-                                                        .border(1.5.dp, qColor, RoundedCornerShape(4.dp))
-                                                        .clickable { onToggleTask(t) },
-                                                    contentAlignment = Alignment.Center
+                                                        .fillMaxWidth()
+                                                        .onGloballyPositioned { coords ->
+                                                            itemRootOrigin = coords.boundsInRoot().topLeft
+                                                        }
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(
+                                                            if (isBeingDragged) qColor.copy(alpha = 0.25f)
+                                                            else MaterialTheme.colorScheme.surface
+                                                        )
+                                                        .pointerInput(t.id, q) {
+                                                            detectDragGesturesAfterLongPress(
+                                                                onDragStart = { startOffset ->
+                                                                    draggingTask = t
+                                                                    dragRootPos = itemRootOrigin + startOffset
+                                                                    hoverQuadrant = q
+                                                                },
+                                                                onDrag = { change, _ ->
+                                                                    change.consume()
+                                                                    val curPos = itemRootOrigin + change.position
+                                                                    dragRootPos = curPos
+                                                                    hoverQuadrant = quadrantBounds.entries
+                                                                        .firstOrNull { (_, rect) -> rect.contains(curPos) }?.key
+                                                                },
+                                                                onDragEnd = {
+                                                                    val dropQ = hoverQuadrant
+                                                                    val dt = draggingTask
+                                                                    draggingTask = null
+                                                                    hoverQuadrant = null
+                                                                    if (dt != null && dropQ != null && dropQ != dt.quadrant) {
+                                                                        onMoveToQuadrant(dt, dropQ)
+                                                                    }
+                                                                },
+                                                                onDragCancel = {
+                                                                    draggingTask = null
+                                                                    hoverQuadrant = null
+                                                                }
+                                                            )
+                                                        }
+                                                        .clickable { onEditTask(t) }
+                                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.Top
                                                 ) {
-                                                    if (t.completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp)
+                                                            .size(16.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(if (t.completed) qColor else Color.Transparent)
+                                                            .border(1.5.dp, qColor, RoundedCornerShape(4.dp))
+                                                            .clickable { onToggleTask(t) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (t.completed) {
+                                                            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(11.dp))
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.width(7.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            t.title,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textDecoration = if (t.completed && settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                                            color = if (t.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (sub.isNotBlank()) {
+                                                            Spacer(Modifier.height(1.dp))
+                                                            Text(
+                                                                sub,
+                                                                fontSize = 10.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                color = if (isOverdue) Color(0xFFEF4444) else qColor.copy(alpha = 0.85f)
+                                                            )
+                                                        }
+                                                    }
                                                 }
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    t.title,
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textDecoration = if (t.completed && settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Icon(
-                                                    Icons.Default.SwapHoriz,
-                                                    contentDescription = "Move Quadrant",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable { movePickerTask = t }
-                                                )
                                             }
                                         }
                                     }
@@ -211,14 +346,222 @@ fun MatrixScreen(
             }
         }
 
-        if (!showQuickBar) {
+        // Circular + FAB (matching Tasks, Calendar, Habits)
+        if (!showQuickBar && draggingTask == null) {
             FloatingActionButton(
                 onClick = { showQuickBar = true },
+                shape = CircleShape,
                 containerColor = TaktPurple,
                 contentColor = Color.White,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Add")
+            }
+        }
+
+        // Floating Drag Ghost Pill
+        draggingTask?.let { dt ->
+            val qColor = quadrantColor(hoverQuadrant ?: dt.quadrant)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = qColor,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (dragRootPos.x - 100f).roundToInt(),
+                            (dragRootPos.y - 180f).roundToInt()
+                        )
+                    }
+            ) {
+                Text(
+                    dt.title,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 180.dp)
+                )
+            }
+        }
+    }
+
+    // Full-Screen Quadrant View when tapping any quadrant title
+    expandedQuadrant?.let { q ->
+        val qColor = quadrantColor(q)
+        val qTasks = tasks.filter { !it.wontDo && it.quadrant == q && (showCompleted || !it.completed) }
+        val next7Iso = TaktDates.offsetFromTodayIso(7)
+        val sections = remember(qTasks, todayIso, next7Iso) {
+            val overdue = qTasks.filter { !it.completed && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+            val today = qTasks.filter { !it.completed && it.dueDateIso == todayIso }
+            val next7 = qTasks.filter { !it.completed && it.dueDateIso > todayIso && it.dueDateIso <= next7Iso }
+            val later = qTasks.filter { !it.completed && it.dueDateIso > next7Iso }
+            val noDate = qTasks.filter { !it.completed && it.dueDateIso.isBlank() }
+            val done = qTasks.filter { it.completed }
+            buildList {
+                if (overdue.isNotEmpty()) add("OVERDUE" to overdue)
+                if (today.isNotEmpty()) add("TODAY" to today)
+                if (next7.isNotEmpty()) add("NEXT 7 DAYS" to next7)
+                if (later.isNotEmpty()) add("LATER" to later)
+                if (noDate.isNotEmpty()) add("NO DATE" to noDate)
+                if (done.isNotEmpty()) add("COMPLETED" to done)
+            }
+        }
+
+        Dialog(
+            onDismissRequest = { expandedQuadrant = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Box(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { expandedQuadrant = null }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                            Text(
+                                if (isAr) q.labelAr else q.labelEn,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = qColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "${qTasks.size}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = qColor,
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(qColor.copy(alpha = 0.16f))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+
+                        if (sections.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (isAr) "لا توجد مهام في هذا الربع" else "No tasks in this quadrant",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                sections.forEach { (secTitle, list) ->
+                                    item(key = "qsec_$secTitle") {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                secTitle,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (secTitle == "OVERDUE") Color(0xFFEF4444) else qColor
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "${list.size}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    items(list, key = { "qfull_${it.id}" }) { t ->
+                                        val sub = formatMatrixTaskSub(t)
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    expandedQuadrant = null
+                                                    onEditTask(t)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(if (t.completed) qColor else Color.Transparent)
+                                                        .border(2.dp, qColor, RoundedCornerShape(5.dp))
+                                                        .clickable { onToggleTask(t) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (t.completed) {
+                                                        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        t.title,
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        textDecoration = if (t.completed && settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                                    )
+                                                    if (sub.isNotBlank()) {
+                                                        Text(
+                                                            sub,
+                                                            fontSize = 12.sp,
+                                                            color = if (secTitle == "OVERDUE") Color(0xFFEF4444) else qColor.copy(alpha = 0.85f)
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(onClick = { movePickerTask = t }) {
+                                                    Icon(
+                                                        Icons.Default.SwapHoriz,
+                                                        contentDescription = "Move Quadrant",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    FloatingActionButton(
+                        onClick = {
+                            quickQuadrant = q
+                            expandedQuadrant = null
+                            showQuickBar = true
+                        },
+                        shape = CircleShape,
+                        containerColor = TaktPurple,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add to quadrant")
+                    }
+                }
             }
         }
     }
@@ -248,7 +591,11 @@ fun MatrixScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { movePickerTask = null }) { Text(if (isAr) "إغلاق" else "Close") } }
+            confirmButton = {
+                TextButton(onClick = { movePickerTask = null }) {
+                    Text(if (isAr) "إغلاق" else "Close")
+                }
+            }
         )
     }
 }

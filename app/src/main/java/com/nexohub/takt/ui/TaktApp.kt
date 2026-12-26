@@ -807,17 +807,22 @@ fun TaktApp(
                                     val isHabitOnlyTab = activeSmartList == SmartListType.TODAY && activeSubTab == "Habit"
 
                                     if (isHabitOnlyTab) {
-                                        if (state.habits.isEmpty()) {
+                                        val pendingTodayHabits = state.habits.filter { todayIso !in it.completedDates }
+                                        if (pendingTodayHabits.isEmpty()) {
                                             item {
                                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                                                     Text(
-                                                        if (isAr) "لا توجد عادات بعد" else "No habits yet",
+                                                        if (state.habits.isEmpty()) {
+                                                            if (isAr) "لا توجد عادات بعد" else "No habits yet"
+                                                        } else {
+                                                            if (isAr) "أكملت كل عادات اليوم 🎉" else "All habits done for today 🎉"
+                                                        },
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
                                         } else {
-                                            items(state.habits, key = { "habit_tab_${it.id}" }) { h ->
+                                            items(pendingTodayHabits, key = { "habit_tab_${it.id}" }) { h ->
                                                 val done = todayIso in h.completedDates
                                                 val monoColor = parseHexColor(h.monogramColorHex)
                                                 Surface(
