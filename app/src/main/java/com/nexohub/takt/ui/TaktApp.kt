@@ -202,7 +202,7 @@ fun TaktApp(
     val filteredTasks = remember(state.tasks, activeSmartList, activeListFilter, activeTagFilter, activeCustomFilter, showCompleted, sortByPriority) {
         val base = when {
             activeCustomFilter != null -> {
-                val fl = activeCustomFilter!!
+                val fl = activeCustomFilter ?: return@remember emptyList()
                 state.tasks.filter { t ->
                     (fl.listName.isBlank() || t.listName == fl.listName) &&
                         (fl.tagName.isBlank() || fl.tagName in t.tags) &&
@@ -1327,7 +1327,7 @@ fun TaktApp(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
                                                                 .clickable {
-                                                                    val range = hashMatch!!.range
+                                                                    val range = hashMatch?.range ?: return@clickable
                                                                     quickTitle = quickTitle.replaceRange(range, "#$sg ")
                                                                     quickTag = sg
                                                                 }
@@ -1355,7 +1355,7 @@ fun TaktApp(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
                                                                 .clickable {
-                                                                    val range = tildeMatch!!.range
+                                                                    val range = tildeMatch?.range ?: return@clickable
                                                                     quickTitle = quickTitle.replaceRange(range, "").trimEnd()
                                                                     quickListName = ln
                                                                 }
@@ -1561,10 +1561,12 @@ fun TaktApp(
                                         if (undoDeletedTasks.isNotEmpty()) {
                                             persist(state.copy(tasks = state.tasks + undoDeletedTasks))
                                             undoDeletedTasks = emptyList()
-                                        } else if (undoTaskState != null) {
-                                            val prev = undoTaskState!!
-                                            persist(state.copy(tasks = state.tasks.map { if (it.id == prev.id) prev else it }))
-                                            undoTaskState = null
+                                        } else {
+                                            val prev = undoTaskState
+                                            if (prev != null) {
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id == prev.id) prev else it }))
+                                                undoTaskState = null
+                                            }
                                         }
                                     },
                                     containerColor = TaktPurple,
@@ -1877,7 +1879,7 @@ fun TaktApp(
                                             persist(state.copy(lists = state.lists + trimmed, listMetas = state.listMetas + newMeta))
                                         }
                                     } else {
-                                        val oldName = editingListName!!
+                                        val oldName = editingListName ?: trimmed
                                         val updLists = state.lists.map { if (it == oldName) trimmed else it }
                                         val updMetas = state.listMetas.filterNot { it.name == oldName || it.name == trimmed } + newMeta
                                         val updTasks = state.tasks.map { if (it.listName == oldName) it.copy(listName = trimmed) else it }
@@ -2169,7 +2171,7 @@ fun TaktApp(
                                         persist(state.copy(folders = state.folders + FolderMeta(name = trimmed)))
                                     }
                                 } else {
-                                    val old = editingFolderName!!
+                                    val old = editingFolderName ?: trimmed
                                     persist(state.copy(
                                         folders = state.folders.map { if (it.name == old) it.copy(name = trimmed) else it },
                                         listMetas = state.listMetas.map { if (it.folderName == old) it.copy(folderName = trimmed) else it }
@@ -2354,7 +2356,7 @@ fun TaktApp(
                                     if (editingTagName == null) {
                                         persist(state.copy(tags = state.tags + trimmedTag, tagMetas = state.tagMetas + meta))
                                     } else {
-                                        val old = editingTagName!!
+                                        val old = editingTagName ?: trimmedTag
                                         persist(state.copy(
                                             tags = state.tags.map { if (it == old) trimmedTag else it },
                                             tagMetas = state.tagMetas.filterNot { it.name == old || it.name == trimmedTag } + meta,

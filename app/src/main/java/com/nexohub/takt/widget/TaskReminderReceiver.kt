@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import com.nexohub.takt.MainActivity
 import com.nexohub.takt.R
 import com.nexohub.takt.data.ReminderOption
+import com.nexohub.takt.data.RepeatRule
 import com.nexohub.takt.data.TaktDates
 import com.nexohub.takt.data.TaktRepository
 import com.nexohub.takt.data.TaskItem
@@ -47,6 +48,10 @@ class TaskReminderReceiver : BroadcastReceiver() {
             }
             else -> {
                 val title = intent.getStringExtra(EXTRA_TASK_TITLE) ?: "Takt Task"
+                val curTask = repo.loadState().tasks.find { it.id == taskId }
+                if (curTask != null && !curTask.completed && curTask.repeatRule != RepeatRule.NONE) {
+                    TaskReminderScheduler.scheduleNextOccurrence(context, curTask)
+                }
                 ensureChannel(nm)
 
                 val popupIntent = Intent(context, ReminderPopupActivity::class.java).apply {
@@ -147,6 +152,40 @@ object TaskReminderScheduler {
         val triggerMs = cal.timeInMillis - offsetMin * 60 * 1000L
         if (triggerMs <= System.currentTimeMillis()) return
         scheduleAt(context, task.id, task.title, triggerMs)
+    }
+
+    fun rescheduleAll(context: Context) {
+        runCatching {
+            val state = TaktRepository(context).loadState()
+            state.tasks.filter { !it.completed && it.reminder != ReminderOption.NONE }.forEach { task ->
+                scheduleForTask(context, task)
+            }
+        }
+    }
+
+    fun scheduleNextOccurrence(context: Context, task: TaskItem) {
+        if (task.repeatRule == RepeatRule.NONE || task.reminder == ReminderOption.NONE) return
+        if (task.dueDateIso.isBlank()) return
+        runCatching {
+            val baseCal = TaktDates.fromIso(task.dueDateIso) ?: return
+            when (task.repeatRule) {
+                RepeatRule.DAILY -> baseCal.add(Calendar.DAY_OF_YEAR, 1)
+                RepeatRule.WEEKDAYS -> {
+                    baseCal.add(Calendar.DAY_OF_YEAR, 1)
+                    while (baseCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY ||
+                        baseCal.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY
+                    ) {
+                        baseCal.add(Calendar.DAY_OF_YEAR, 1)
+                    }
+                }
+                RepeatRule.WEEKLY -> baseCal.add(Calendar.WEEK_OF_YEAR, 1)
+                RepeatRule.MONTHLY -> baseCal.add(Calendar.MONTH, 1)
+                RepeatRule.YEARLY -> baseCal.add(Calendar.YEAR, 1)
+                else -> return
+            }
+            val nextIso = TaktDates.toIso(baseCal)
+            scheduleForTask(context, task.copy(dueDateIso = nextIso))
+        }
     }
 
     fun scheduleAt(context: Context, taskId: String, title: String, triggerMs: Long) {

@@ -1120,7 +1120,7 @@ fun WeekCalendarScreen(
                                                                 dragCreateDayIso = null
                                                             }
                                                             if (targetIso != null) {
-                                                                quickAddDraft = QuickAddDraft(targetIso!!, s, dur)
+                                                                targetIso?.let { quickAddDraft = QuickAddDraft(it, s, dur) }
                                                             }
                                                         }
                                                     }
@@ -1166,8 +1166,9 @@ fun WeekCalendarScreen(
                                             }
 
                                             // Live preview block during Arrange Tasks drag-and-drop
-                                            if (arrangeDraggingTask != null && arrangeDragPreviewIso == iso) {
-                                                val dt = arrangeDraggingTask!!
+                                            val dtPreview = arrangeDraggingTask
+                                            if (dtPreview != null && arrangeDragPreviewIso == iso) {
+                                                val dt = dtPreview
                                                 val s = arrangeDragPreviewMin.coerceIn(0, 1425)
                                                 val dur = dt.durationMinutes.coerceIn(30, 1440)
                                                 Box(
@@ -1529,10 +1530,9 @@ fun WeekCalendarScreen(
         }
 
         // --- Floating Circular Undo Button (Bottom-Left) ---
-        if (undoDeletedTask != null) {
+        undoDeletedTask?.let { prev ->
             SmallFloatingActionButton(
                 onClick = {
-                    val prev = undoDeletedTask!!
                     onUpdateTask(prev)
                     undoDeletedTask = null
                 },
@@ -1569,8 +1569,7 @@ fun WeekCalendarScreen(
         }
 
         // --- Floating Drag Ghost Badge while dragging from Arrange Tasks ---
-        if (arrangeDraggingTask != null) {
-            val dt = arrangeDraggingTask!!
+        arrangeDraggingTask?.let { dt ->
             Box(
                 modifier = Modifier
                     .offset {
@@ -1595,8 +1594,7 @@ fun WeekCalendarScreen(
         }
 
         // --- Compact Bottom Quick-Add Bar (TickTick-style, auto-focus, imePadding, List & Priority) ---
-        if (quickAddDraft != null) {
-            val draft = quickAddDraft!!
+        quickAddDraft?.let { draft ->
             val focusRequester = remember(draft) { FocusRequester() }
             val keyboardController = LocalSoftwareKeyboardController.current
             var qaTitle by remember(draft) { mutableStateOf("") }
@@ -1913,8 +1911,7 @@ fun WeekCalendarScreen(
     }
 
     // --- Edit Recurring Task Dialog (when dragging/resizing a recurring task) ---
-    if (pendingRecurringEdit != null) {
-        val pe = pendingRecurringEdit!!
+    pendingRecurringEdit?.let { pe ->
         AlertDialog(
             onDismissRequest = { pendingRecurringEdit = null },
             title = { Text("Edit Recurring Task") },
@@ -1951,8 +1948,7 @@ fun WeekCalendarScreen(
     }
 
     // --- Delete Recurring Task Dialog ---
-    if (recurringDeleteTask != null) {
-        val t = recurringDeleteTask!!
+    recurringDeleteTask?.let { t ->
         AlertDialog(
             onDismissRequest = { recurringDeleteTask = null },
             title = { Text("Delete Recurring Task") },
@@ -2032,8 +2028,7 @@ fun WeekCalendarScreen(
     }
 
     // --- Quick Schedule Slot Picker (tap fallback in Arrange Tasks) ---
-    if (arrangeScheduleTask != null) {
-        val t = arrangeScheduleTask!!
+    arrangeScheduleTask?.let { t ->
         var pickedDay by remember(t.id) { mutableStateOf(selectedDayIso) }
         var pickedHour by remember(t.id) { mutableIntStateOf(((t.startMinutes ?: (9 * 60)) / 60).coerceIn(0, 23)) }
         AlertDialog(
