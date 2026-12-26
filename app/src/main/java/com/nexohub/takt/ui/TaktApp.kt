@@ -13,6 +13,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -81,7 +87,16 @@ fun TaktApp(
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
     LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         val act = ctx as? android.app.Activity
         val remId = act?.intent?.getStringExtra("open_reminder_task_id")
         if (!remId.isNullOrBlank()) {
@@ -1876,22 +1891,6 @@ fun TaktApp(
                             }
                         }
 
-                        // Name + Icon preview
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(runCatching { parseHexColor(colorHex) }.getOrDefault(TaktPurple).copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) { Text(icon, fontSize = 22.sp) }
-                            OutlinedTextField(
-                                value = ln,
-                                onValueChange = { ln = it },
-                                placeholder = { Text(if (isAr) "اسم القائمة" else "List name") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
                         var showEmojiPickerModal by remember { mutableStateOf(false) }
                         if (showEmojiPickerModal) {
                             TaktEmojiPickerDialog(
@@ -1901,36 +1900,23 @@ fun TaktApp(
                                 onDismiss = { showEmojiPickerModal = false }
                             )
                         }
-                        OutlinedButton(
-                            onClick = { showEmojiPickerModal = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(icon, fontSize = 18.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "فتح منتقي الإيموجي الكامل" else "Open Full Emoji Picker", color = TaktPurpleGlow)
-                        }
 
-                        // Emoji selector + Random / Reset
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf("📋", "💼", "🎯", "📚", "💪", "🛒", "🏠", "⚡", "🎨", "🧠").forEach { em ->
-                                Box(
-                                    modifier = Modifier.size(36.dp).clip(CircleShape)
-                                        .background(if (icon == em) TaktPurple.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface)
-                                        .clickable { icon = em },
-                                    contentAlignment = Alignment.Center
-                                ) { Text(em, fontSize = 18.sp) }
-                            }
-                            TextButton(onClick = { icon = TaktHabitCatalog.emojis.random() }) {
-                                Text(if (isAr) "عشوائي" else "Random", fontSize = 12.sp, color = TaktPurpleGlow)
-                            }
-                            TextButton(onClick = { icon = "📋" }) {
-                                Text(if (isAr) "إعادة" else "Reset", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        // Name + directly clickable Icon square (opens full Emoji Picker!)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                                    .background(runCatching { parseHexColor(colorHex) }.getOrDefault(TaktPurple).copy(alpha = 0.22f))
+                                    .border(1.dp, TaktPurpleGlow.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    .clickable { showEmojiPickerModal = true },
+                                contentAlignment = Alignment.Center
+                            ) { Text(icon, fontSize = 22.sp) }
+                            OutlinedTextField(
+                                value = ln,
+                                onValueChange = { ln = it },
+                                placeholder = { Text(if (isAr) "اسم القائمة" else "List name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         // List Color

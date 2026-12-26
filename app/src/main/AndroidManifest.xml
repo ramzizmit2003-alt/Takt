@@ -99,5 +99,13 @@
                 android:resource="@xml/takt_focus_widget_info" />
         </receiver>
 
+        <activity
+            android:name=".widget.ReminderPopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

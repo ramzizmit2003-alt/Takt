@@ -183,6 +183,8 @@ fun WeekCalendarScreen(
     var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
 
     var hourHeightDp by remember { mutableFloatStateOf(56f) }
+    var collapseEarlyMorning by remember { mutableStateOf(false) }
+    var collapseLateNight by remember { mutableStateOf(false) }
     val hourHeight = hourHeightDp.dp
     val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
     val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
@@ -900,15 +902,51 @@ fun WeekCalendarScreen(
                                             .offset(y = hourHeight * h)
                                             .height(hourHeight)
                                     ) {
-                                        Text(
-                                            lbl,
-                                            modifier = Modifier.width(timeAxisWidth).padding(end = 4.dp),
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            textAlign = TextAlign.End,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Box(modifier = Modifier.width(timeAxisWidth).padding(end = 4.dp)) {
+                                            Text(
+                                                lbl,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                fontSize = 9.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                textAlign = TextAlign.End,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (h == 0) {
+                                                Text(
+                                                    "↕",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (collapseEarlyMorning) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(top = 12.dp, end = 2.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            collapseEarlyMorning = !collapseEarlyMorning
+                                                            hourHeightDp = if (collapseEarlyMorning) 44f else 56f
+                                                        }
+                                                        .padding(horizontal = 4.dp)
+                                                )
+                                            }
+                                            if (h == 21) {
+                                                Text(
+                                                    "↕",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (collapseLateNight) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(top = 12.dp, end = 2.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            collapseLateNight = !collapseLateNight
+                                                            hourHeightDp = if (collapseLateNight) 44f else 56f
+                                                        }
+                                                        .padding(horizontal = 4.dp)
+                                                )
+                                            }
+                                        }
                                         visibleDays.forEach { iso ->
                                             val isTodayCol = iso == todayIso
                                             Box(
@@ -1097,20 +1135,25 @@ fun WeekCalendarScreen(
                                             val effDate = if (activeEditTaskId == it.id) editDraftDateIso else it.dueDateIso
                                             effDate == iso && !it.isAllDay && it.startMinutes != null
                                         }
-                                        Box(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
+                                        val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
+                                        BoxWithConstraints(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
+                                            val totalColW = maxWidth
                                             timed.forEach { t ->
                                                 val isEditing = activeEditTaskId == t.id
                                                 val isSelected = selectedTaskId == t.id
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
                                                 val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
                                                 val topDp = hourHeight * (start / 60f)
-                                                val hDp = (hourHeight * (dur / 60f)).coerceAtLeast(24.dp)
+                                                val hDp = (hourHeight * (dur / 60f) - 2.5.dp).coerceAtLeast(20.dp)
+                                                val laneInfo = laneMap[t.id] ?: CalendarLaneInfo(0, 1)
+                                                val segW = totalColW / laneInfo.laneCount.toFloat()
+                                                val xOff = segW * laneInfo.lane.toFloat()
 
                                                 Box(
                                                     modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 1.dp)
-                                                        .offset(y = topDp)
+                                                        .width(segW)
+                                                        .padding(horizontal = 1.5.dp, vertical = 1.dp)
+                                                        .offset(x = xOff, y = topDp)
                                                         .height(hDp)
                                                 ) {
                                                     // Main task block body (tap = edit, long-press = select + direct drag move!)
@@ -1202,9 +1245,11 @@ fun WeekCalendarScreen(
                                                             Text(
                                                                 t.title,
                                                                 color = Color.White,
-                                                                fontSize = 10.sp,
+                                                                fontSize = 9.5.sp,
+                                                                lineHeight = 11.sp,
                                                                 fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 2,
+                                                                maxLines = 1,
+                                                                softWrap = false,
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 textDecoration = if (t.completed) TextDecoration.LineThrough else null
                                                             )
@@ -2049,4 +2094,53 @@ private fun ArrangeDraggableTaskChip(
     ) {
         Text(task.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+private data class CalendarLaneInfo(val lane: Int, val laneCount: Int)
+
+private fun assignCalendarOverlapLanes(tasks: List<TaskItem>): Map<String, CalendarLaneInfo> {
+    if (tasks.isEmpty()) return emptyMap()
+    val sorted = tasks.sortedWith(compareBy<TaskItem> { it.startMinutes ?: 0 }.thenByDescending { it.durationMinutes })
+    val result = mutableMapOf<String, CalendarLaneInfo>()
+    var cluster = mutableListOf<TaskItem>()
+    var clusterEnd = -1
+
+    fun flushCluster() {
+        if (cluster.isEmpty()) return
+        val laneEnds = mutableListOf<Int>()
+        val assigned = mutableListOf<Pair<String, Int>>()
+        for (t in cluster) {
+            val s = t.startMinutes ?: 0
+            val e = s + t.durationMinutes.coerceIn(15, 1440)
+            var foundLane = laneEnds.indexOfFirst { it <= s }
+            if (foundLane == -1) {
+                foundLane = laneEnds.size
+                laneEnds.add(e)
+            } else {
+                laneEnds[foundLane] = e
+            }
+            assigned.add(t.id to foundLane)
+        }
+        val count = laneEnds.size.coerceAtLeast(1)
+        for ((id, ln) in assigned) {
+            result[id] = CalendarLaneInfo(ln, count)
+        }
+        cluster = mutableListOf()
+        clusterEnd = -1
+    }
+
+    for (t in sorted) {
+        val s = t.startMinutes ?: 0
+        val e = s + t.durationMinutes.coerceIn(15, 1440)
+        if (cluster.isEmpty() || s < clusterEnd) {
+            cluster.add(t)
+            if (e > clusterEnd) clusterEnd = e
+        } else {
+            flushCluster()
+            cluster.add(t)
+            clusterEnd = e
+        }
+    }
+    flushCluster()
+    return result
 }

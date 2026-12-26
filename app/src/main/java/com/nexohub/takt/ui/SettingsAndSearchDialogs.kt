@@ -1,5 +1,6 @@
 package com.nexohub.takt.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -595,6 +596,7 @@ fun SettingsDialog(
 
 @Composable
 private fun ModalBottomSheetCompat(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    BackHandler(enabled = true) { onDismiss() }
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background

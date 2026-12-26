@@ -49,12 +49,14 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 val title = intent.getStringExtra(EXTRA_TASK_TITLE) ?: "Takt Task"
                 ensureChannel(nm)
 
+                val popupIntent = Intent(context, ReminderPopupActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(EXTRA_TASK_ID, taskId)
+                    putExtra(EXTRA_TASK_TITLE, title)
+                }
                 val openPi = PendingIntent.getActivity(
                     context, taskId.hashCode(),
-                    Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        putExtra("open_reminder_task_id", taskId)
-                    },
+                    popupIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 val completePi = PendingIntent.getBroadcast(
@@ -83,6 +85,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .setCategory(NotificationCompat.CATEGORY_REMINDER)
                     .setAutoCancel(true)
                     .setContentIntent(openPi)
+                    .setFullScreenIntent(openPi, true)
                     .addAction(0, "Complete", completePi)
                     .addAction(0, "Snooze 15m", snoozePi)
                     .build()
