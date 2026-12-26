@@ -261,6 +261,14 @@ fun WeekCalendarScreen(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            activeEditTaskId = null
+            dragCreateDayIso = null
+            arrangeDraggingTask = null
+        }
+    }
+
     val handleDeleteRequest: (TaskItem) -> Unit = { t ->
         selectedTaskId = null
         if (t.repeatRule != RepeatRule.NONE) {
@@ -797,17 +805,27 @@ fun WeekCalendarScreen(
                                                             if (releasedAsTap && !movedEarly) {
                                                                 onEditTask(t)
                                                             } else if (!movedEarly && !releasedAsTap) {
-                                                                arrangeDraggingTask = t
-                                                                reopenArrangeAfterDrop = false
-                                                                updateArrangeDragTarget(pillRootOrigin + downPos)
-                                                                while (true) {
-                                                                    val event = awaitPointerEvent()
-                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                    change.consume()
-                                                                    updateArrangeDragTarget(pillRootOrigin + change.position)
-                                                                    if (!change.pressed) break
+                                                                var completedDrag = false
+                                                                try {
+                                                                    arrangeDraggingTask = t
+                                                                    reopenArrangeAfterDrop = false
+                                                                    updateArrangeDragTarget(pillRootOrigin + downPos)
+                                                                    while (true) {
+                                                                        val event = awaitPointerEvent()
+                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                        change.consume()
+                                                                        updateArrangeDragTarget(pillRootOrigin + change.position)
+                                                                        if (!change.pressed) break
+                                                                    }
+                                                                    completedDrag = true
+                                                                    finishArrangeDrag()
+                                                                } finally {
+                                                                    if (!completedDrag) {
+                                                                        arrangeDraggingTask = null
+                                                                        arrangeDragPreviewIso = null
+                                                                        arrangeDragOverCancel = false
+                                                                    }
                                                                 }
-                                                                finishArrangeDrag()
                                                             }
                                                         }
                                                     }
@@ -966,31 +984,37 @@ fun WeekCalendarScreen(
                                                                 quickAddDraft = QuickAddDraft(iso, h * 60, 60)
                                                             }
                                                         } else if (!movedBeforeLongPress && !releasedAsTap) {
-                                                            selectedTaskId = null
-                                                            val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
-                                                            val sMin = rawMin.coerceIn(0, 1410)
-                                                            dragCreateDayIso = iso
-                                                            dragCreateStartMin = sMin
-                                                            dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
-                                                            while (true) {
-                                                                val event = awaitPointerEvent()
-                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                change.consume()
-                                                                val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
-                                                                val clamped = curMin.coerceIn(0, 1440)
-                                                                if (clamped >= dragCreateStartMin + 15) {
-                                                                    dragCreateEndMin = clamped
-                                                                } else if (clamped < dragCreateStartMin) {
-                                                                    dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                            var targetIso: String? = null
+                                                            var s = 0
+                                                            var dur = 60
+                                                            try {
+                                                                selectedTaskId = null
+                                                                val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
+                                                                val sMin = rawMin.coerceIn(0, 1410)
+                                                                dragCreateDayIso = iso
+                                                                dragCreateStartMin = sMin
+                                                                dragCreateEndMin = (sMin + 60).coerceAtMost(1440)
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    change.consume()
+                                                                    val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
+                                                                    val clamped = curMin.coerceIn(0, 1440)
+                                                                    if (clamped >= dragCreateStartMin + 15) {
+                                                                        dragCreateEndMin = clamped
+                                                                    } else if (clamped < dragCreateStartMin) {
+                                                                        dragCreateEndMin = (dragCreateStartMin + 30).coerceAtMost(1440)
+                                                                    }
+                                                                    if (!change.pressed) break
                                                                 }
-                                                                if (!change.pressed) break
+                                                                targetIso = dragCreateDayIso
+                                                                s = dragCreateStartMin
+                                                                dur = (dragCreateEndMin - s).coerceAtLeast(15)
+                                                            } finally {
+                                                                dragCreateDayIso = null
                                                             }
-                                                            val targetIso = dragCreateDayIso
-                                                            val s = dragCreateStartMin
-                                                            val dur = (dragCreateEndMin - s).coerceAtLeast(15)
-                                                            dragCreateDayIso = null
                                                             if (targetIso != null) {
-                                                                quickAddDraft = QuickAddDraft(targetIso, s, dur)
+                                                                quickAddDraft = QuickAddDraft(targetIso!!, s, dur)
                                                             }
                                                         }
                                                     }
@@ -1132,33 +1156,40 @@ fun WeekCalendarScreen(
                                                                             selectedTaskId = t.id
                                                                         }
                                                                     } else if (!movedEarly && !releasedAsTap) {
-                                                                        selectedTaskId = t.id
-                                                                        activeEditTaskId = t.id
-                                                                        editDraftDateIso = t.dueDateIso
-                                                                        editDraftStartMin = t.startMinutes ?: 0
-                                                                        editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
-                                                                        var cumDx = 0f
-                                                                        var cumDy = 0f
-                                                                        while (true) {
-                                                                            val event = awaitPointerEvent()
-                                                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                            val delta = change.position - change.previousPosition
-                                                                            cumDx += delta.x
-                                                                            cumDy += delta.y
-                                                                            change.consume()
-                                                                            val newMinRaw = (t.startMinutes ?: 0) + (cumDy / pxPerMin)
-                                                                            val snapped = (newMinRaw / 15f).roundToInt() * 15
-                                                                            editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
-                                                                            val colDelta = (cumDx / colWidthPx).roundToInt()
-                                                                            val newColIdx = (colIdx + colDelta).coerceIn(0, visibleDays.lastIndex)
-                                                                            editDraftDateIso = visibleDays[newColIdx]
-                                                                            if (!change.pressed) break
+                                                                        var moved = false
+                                                                        var fDate = t.dueDateIso
+                                                                        var fStart = t.startMinutes ?: 0
+                                                                        var fDur = t.durationMinutes.coerceIn(15, 720)
+                                                                        try {
+                                                                            selectedTaskId = t.id
+                                                                            activeEditTaskId = t.id
+                                                                            editDraftDateIso = t.dueDateIso
+                                                                            editDraftStartMin = t.startMinutes ?: 0
+                                                                            editDraftDurationMin = t.durationMinutes.coerceIn(15, 720)
+                                                                            var cumDx = 0f
+                                                                            var cumDy = 0f
+                                                                            while (true) {
+                                                                                val event = awaitPointerEvent()
+                                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                                val delta = change.position - change.previousPosition
+                                                                                cumDx += delta.x
+                                                                                cumDy += delta.y
+                                                                                change.consume()
+                                                                                val newMinRaw = (t.startMinutes ?: 0) + (cumDy / pxPerMin)
+                                                                                val snapped = (newMinRaw / 15f).roundToInt() * 15
+                                                                                editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
+                                                                                val colDelta = (cumDx / colWidthPx).roundToInt()
+                                                                                val newColIdx = (colIdx + colDelta).coerceIn(0, visibleDays.lastIndex)
+                                                                                editDraftDateIso = visibleDays[newColIdx]
+                                                                                if (!change.pressed) break
+                                                                            }
+                                                                            moved = editDraftDateIso != t.dueDateIso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
+                                                                            fDate = editDraftDateIso
+                                                                            fStart = editDraftStartMin
+                                                                            fDur = editDraftDurationMin
+                                                                        } finally {
+                                                                            activeEditTaskId = null
                                                                         }
-                                                                        val moved = editDraftDateIso != t.dueDateIso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
-                                                                        val fDate = editDraftDateIso
-                                                                        val fStart = editDraftStartMin
-                                                                        val fDur = editDraftDurationMin
-                                                                        activeEditTaskId = null
                                                                         if (moved) {
                                                                             commitTimeEdit(t, fDate, fStart, fDur)
                                                                         }

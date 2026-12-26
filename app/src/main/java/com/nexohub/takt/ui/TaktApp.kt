@@ -1,5 +1,12 @@
 package com.nexohub.takt.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -563,21 +570,55 @@ fun TaktApp(
                                             if (hasHabitCat) add("Habit")
                                         }
                                     }
-                                    if (todayChip.isNotBlank() && todayChip !in chipList) {
-                                        todayChip = ""
+                                    val effectiveTodayChip = remember(chipList, todayChip) {
+                                        when {
+                                            chipList.size < 2 -> chipList.firstOrNull().orEmpty()
+                                            todayChip in chipList -> todayChip
+                                            "Today" in chipList -> "Today"
+                                            else -> chipList.first()
+                                        }
+                                    }
+                                    LaunchedEffect(chipList) {
+                                        if (chipList.size >= 2 && todayChip !in chipList) {
+                                            todayChip = if ("Today" in chipList) "Today" else chipList.first()
+                                        } else if (chipList.size < 2 && todayChip.isNotEmpty()) {
+                                            todayChip = ""
+                                        }
                                     }
                                     if (chipList.size >= 2) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             chipList.forEach { chip ->
-                                                val isSel = todayChip == chip
-                                                FilterChip(
-                                                    selected = isSel,
-                                                    onClick = { todayChip = if (isSel) "" else chip },
-                                                    label = { Text(chip, fontSize = 11.sp) }
-                                                )
+                                                val isSel = effectiveTodayChip == chip
+                                                val chipLabel = when (chip) {
+                                                    "Overdue" -> if (isAr) "متأخرة" else "Overdue"
+                                                    "Today" -> if (isAr) "اليوم" else "Today"
+                                                    "Habit" -> if (isAr) "العادات" else "Habit"
+                                                    else -> chip
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(
+                                                            if (isSel) TaktPurple.copy(alpha = 0.22f)
+                                                            else Color.Transparent
+                                                        )
+                                                        .noRippleClickable { todayChip = chip }
+                                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        chipLabel,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -668,14 +709,25 @@ fun TaktApp(
                                 // Collapsible sectioned Tasks List + Inline Today's Habit section
                                 val activeTasks = filteredTasks.filter { !it.completed }
                                 val doneTasks = filteredTasks.filter { it.completed }
-                                val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayChip, todayIso) {
+                                val todayTabKey = if (activeSmartList == SmartListType.TODAY && todayChip.isNotBlank()) todayChip else ""
+                                val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayTabKey, todayIso) {
                                     if (activeSmartList == SmartListType.TODAY) {
                                         val overdue = activeTasks.filter { it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
                                         val todayOnly = activeTasks.filter { it.dueDateIso.isBlank() || it.dueDateIso >= todayIso }
                                         buildList {
-                                            if ((todayChip.isBlank() || todayChip == "Overdue") && overdue.isNotEmpty()) add("OVERDUE" to overdue)
-                                            if ((todayChip.isBlank() || todayChip == "Today") && todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
-                                            if ((todayChip.isBlank() || todayChip == "Today") && doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                            when (todayTabKey) {
+                                                "Overdue" -> if (overdue.isNotEmpty()) add("OVERDUE" to overdue)
+                                                "Habit" -> Unit
+                                                "Today" -> {
+                                                    if (todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
+                                                    if (doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                                }
+                                                else -> {
+                                                    if (overdue.isNotEmpty()) add("OVERDUE" to overdue)
+                                                    if (todayOnly.isNotEmpty()) add("TODAY" to todayOnly)
+                                                    if (doneTasks.isNotEmpty()) add("COMPLETED" to doneTasks)
+                                                }
+                                            }
                                         }
                                     } else if (groupByPriority) {
                                         val high = activeTasks.filter { it.priority == TaskPriority.HIGH }
@@ -733,88 +785,153 @@ fun TaktApp(
                                         }
                                     }
                                 }
+                                val todayTabOrder = listOf("Overdue", "Today", "Habit")
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(pullConnection)) {
+                                AnimatedContent(
+                                    targetState = todayTabKey,
+                                    transitionSpec = {
+                                        val fromIdx = todayTabOrder.indexOf(initialState).coerceAtLeast(0)
+                                        val toIdx = todayTabOrder.indexOf(targetState).coerceAtLeast(0)
+                                        val dir = if (toIdx >= fromIdx) 1 else -1
+                                        (slideInHorizontally(animationSpec = tween(220)) { w -> dir * w / 4 } + fadeIn(tween(180))) togetherWith
+                                            (slideOutHorizontally(animationSpec = tween(220)) { w -> -dir * w / 4 } + fadeOut(tween(140)))
+                                    },
+                                    label = "todayTabSlide"
+                                ) { activeSubTab ->
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (sections.isEmpty() && !(activeSmartList == SmartListType.TODAY && todayChip == "Habit")) {
-                                        item {
-                                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    if (isAr) "لا توجد مهام هنا — اضغط + للإضافة" else "All clear — tap + to add a task",
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                    sections.forEach { (title, list) ->
-                                        val isCollapsed = title in collapsedSections
-                                        item(key = "sec_$title") {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        collapsedSections = if (isCollapsed) collapsedSections - title else collapsedSections + title
-                                                    }
-                                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    title,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (title == "OVERDUE" || title == "HIGH") Color(0xFFEF4444) else TaktPurpleGlow
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("${list.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                Spacer(Modifier.weight(1f))
-                                                Icon(
-                                                    if (isCollapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        if (!isCollapsed) {
-                                            items(list, key = { it.id }) { t -> renderTaskCard(t) }
-                                        }
-                                    }
+                                    val isSingleTodayFilter = activeSmartList == SmartListType.TODAY && activeSubTab.isNotBlank()
+                                    val isHabitOnlyTab = activeSmartList == SmartListType.TODAY && activeSubTab == "Habit"
 
-                                    // Inline TODAY'S HABIT section
-                                    if (activeSmartList == SmartListType.TODAY && (todayChip.isBlank() || todayChip == "Habit") && state.habits.isNotEmpty()) {
-                                        item {
-                                            Spacer(Modifier.height(10.dp))
-                                            Text(
-                                                if (isAr) "عادات اليوم" else "TODAY'S HABIT",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = TaktPurpleGlow,
-                                                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-                                            )
-                                        }
-                                        items(state.habits.take(3), key = { "inline_${it.id}" }) { h ->
-                                            val done = todayIso in h.completedDates
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                                modifier = Modifier.fillMaxWidth().clickable {
-                                                    val nextDates = if (done) h.completedDates - todayIso else h.completedDates + todayIso
-                                                    persist(state.copy(habits = state.habits.map { if (it.id == h.id) it.copy(completedDates = nextDates) else it }))
+                                    if (isHabitOnlyTab) {
+                                        if (state.habits.isEmpty()) {
+                                            item {
+                                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        if (isAr) "لا توجد عادات بعد" else "No habits yet",
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
                                                 }
-                                            ) {
-                                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(if (done) "✅" else h.monogramLetter.ifBlank { h.icon }, fontSize = 18.sp)
-                                                    Spacer(Modifier.width(10.dp))
-                                                    Text(h.name, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                                    Text("${TaktDates.computeStreak(h.completedDates, h.skippedDates)}🔥", fontSize = 12.sp, color = TaktPurpleGlow)
+                                            }
+                                        } else {
+                                            items(state.habits, key = { "habit_tab_${it.id}" }) { h ->
+                                                val done = todayIso in h.completedDates
+                                                val monoColor = parseHexColor(h.monogramColorHex)
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            val nextDates = if (done) h.completedDates - todayIso else h.completedDates + todayIso
+                                                            persist(state.copy(habits = state.habits.map { if (it.id == h.id) it.copy(completedDates = nextDates) else it }))
+                                                        }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(34.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    when {
+                                                                        done -> TaktPurple
+                                                                        h.monogramLetter.isNotBlank() -> monoColor
+                                                                        else -> monoColor.copy(alpha = 0.22f)
+                                                                    }
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            when {
+                                                                done -> Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                                h.monogramLetter.isNotBlank() -> Text(h.monogramLetter.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                                                else -> Text(h.icon, fontSize = 17.sp)
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.width(12.dp))
+                                                        Text(
+                                                            h.name,
+                                                            fontSize = 15.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                                            textDecoration = if (done && state.settings.strikethroughCompleted) TextDecoration.LineThrough else null,
+                                                            modifier = Modifier.weight(1f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Column(horizontalAlignment = Alignment.End) {
+                                                            Text(
+                                                                if (isAr) "اليوم" else "Today",
+                                                                fontSize = 11.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Icon(
+                                                                Icons.Default.Alarm,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
+                                    } else {
+                                        if (sections.isEmpty()) {
+                                            item {
+                                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        if (isAr) "لا توجد مهام هنا — اضغط + للإضافة" else "All clear — tap + to add a task",
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        sections.forEach { (title, list) ->
+                                            val hideSingleHeader = isSingleTodayFilter && (title == "TODAY" || title == "OVERDUE")
+                                            val isCollapsed = !hideSingleHeader && title in collapsedSections
+                                            if (!hideSingleHeader) {
+                                                item(key = "sec_$title") {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable {
+                                                                collapsedSections = if (isCollapsed) collapsedSections - title else collapsedSections + title
+                                                            }
+                                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            title,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (title == "OVERDUE" || title == "HIGH") Color(0xFFEF4444) else TaktPurpleGlow
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("${list.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        Spacer(Modifier.weight(1f))
+                                                        Icon(
+                                                            if (isCollapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (!isCollapsed) {
+                                                items(list, key = { it.id }) { t -> renderTaskCard(t) }
+                                            }
+                                        }
                                     }
+                                }
                                 }
 
                                 if (isRefreshing || pullDistancePx > 12f) {
@@ -1140,6 +1257,7 @@ fun TaktApp(
                             if (!showQuickAddBar && selectedIds.isEmpty()) {
                                 FloatingActionButton(
                                     onClick = { showQuickAddBar = true },
+                                    shape = CircleShape,
                                     containerColor = TaktPurple,
                                     contentColor = Color.White,
                                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)

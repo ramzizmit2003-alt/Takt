@@ -564,15 +564,25 @@ fun TaskEditorSheet(
                     Icon(Icons.Default.CalendarToday, contentDescription = "Date")
                 }
                 Spacer(Modifier.weight(1f))
-                if (isNew) {
-                    Button(
-                        onClick = {
-                            if (task.title.isNotBlank()) onSave(task)
+                val canSave = task.title.isNotBlank()
+                Surface(
+                    shape = CircleShape,
+                    color = if (canSave) TaktPurple else TaktPurple.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (canSave) onSave(task)
                             onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = TaktPurple)
-                    ) {
-                        Text(if (isAr) "إضافة" else "Add")
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Send,
+                            contentDescription = if (isAr) "حفظ" else "Save",
+                            tint = Color.White.copy(alpha = if (canSave) 1f else 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
