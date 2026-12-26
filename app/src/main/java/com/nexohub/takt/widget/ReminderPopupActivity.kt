@@ -35,6 +35,16 @@ import com.nexohub.takt.ui.theme.TaktTheme
 class ReminderPopupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
         val taskId = intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_ID) ?: run { finish(); return }
         val fallbackTitle = intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_TITLE) ?: "Takt Reminder"
         val repo = TaktRepository(this)

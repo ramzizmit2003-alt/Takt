@@ -91,6 +91,8 @@ fun TaktApp(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
     LaunchedEffect(Unit) {
+        TaskReminderScheduler.ensureAllChannels(ctx)
+        TaskReminderScheduler.rescheduleAll(ctx)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
@@ -168,8 +170,12 @@ fun TaktApp(
     var dragAccumY by remember { mutableStateOf(0f) }
 
     fun persist(next: TaktState) {
+        val prevTasks = state.tasks
         state = next
         repo.saveState(next)
+        if (next.tasks !== prevTasks) {
+            TaskReminderScheduler.syncTasks(ctx, prevTasks, next.tasks)
+        }
         onStateSaved()
     }
 

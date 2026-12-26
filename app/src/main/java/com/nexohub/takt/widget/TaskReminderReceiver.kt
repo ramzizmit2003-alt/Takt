@@ -2,6 +2,7 @@ package com.nexohub.takt.widget
 
 import android.app.AlarmManager
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -115,16 +116,63 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_TASK_TITLE = "task_title"
 
+        const val GROUP_POMO = "takt_group_pomo"
+        const val GROUP_TASKS = "takt_group_tasks"
+        const val CHANNEL_POMO_TIMER = "takt_pomo_timer"
+        const val CHANNEL_COUNTDOWN = "takt_countdown_ringtone"
+        const val CHANNEL_HABIT_REMINDERS = "takt_habit_reminders"
+
+        fun ensureAllChannels(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannel(nm)
+        }
+
         private fun ensureChannel(nm: NotificationManager) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    "Task Reminders",
+                nm.createNotificationChannelGroups(
+                    listOf(
+                        NotificationChannelGroup(GROUP_POMO, "Pomo Notifications"),
+                        NotificationChannelGroup(GROUP_TASKS, "Task Notifications")
+                    )
+                )
+                val pomoTimer = NotificationChannel(
+                    CHANNEL_POMO_TIMER,
+                    "Pomo timer in the notification center",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    group = GROUP_POMO
+                    setSound(null, null)
+                    enableVibration(false)
+                    description = "Shows the active Focus timer silently in the notification shade"
+                }
+                val countdown = NotificationChannel(
+                    CHANNEL_COUNTDOWN,
+                    "Countdown Ringtone",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Alerts when a scheduled task time arrives"
+                    group = GROUP_POMO
+                    enableVibration(true)
+                    description = "Alerts when a Focus countdown finishes"
                 }
-                nm.createNotificationChannel(ch)
+                val taskCh = NotificationChannel(
+                    CHANNEL_ID,
+                    "Task Ringtone",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    group = GROUP_TASKS
+                    enableVibration(true)
+                    description = "Alerts when a scheduled task reminder arrives"
+                }
+                val habitCh = NotificationChannel(
+                    CHANNEL_HABIT_REMINDERS,
+                    "Habit Ringtone",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    group = GROUP_TASKS
+                    enableVibration(true)
+                    description = "Alerts for scheduled habit reminders"
+                }
+                nm.createNotificationChannels(listOf(pomoTimer, countdown, taskCh, habitCh))
             }
         }
     }
@@ -152,6 +200,50 @@ object TaskReminderScheduler {
         val triggerMs = cal.timeInMillis - offsetMin * 60 * 1000L
         if (triggerMs <= System.currentTimeMillis()) return
         scheduleAt(context, task.id, task.title, triggerMs)
+    }
+
+    fun ensureAllChannels(context: Context) {
+        TaskReminderReceiver.ensureAllChannels(context)
+    }
+
+    fun cancelForTask(context: Context, taskId: String) {
+        runCatching {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val pi = PendingIntent.getBroadcast(
+                context,
+                taskId.hashCode(),
+                Intent(context, TaskReminderReceiver::class.java).apply {
+                    action = TaskReminderReceiver.ACTION_FIRE
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pi)
+        }
+    }
+
+    fun syncTasks(context: Context, oldTasks: List<TaskItem>, newTasks: List<TaskItem>) {
+        val oldMap = oldTasks.associateBy { it.id }
+        val newMap = newTasks.associateBy { it.id }
+        oldMap.keys.filter { it !in newMap }.forEach { cancelForTask(context, it) }
+        newTasks.forEach { t ->
+            val prev = oldMap[t.id]
+            val changed = prev == null ||
+                prev.dueDateIso != t.dueDateIso ||
+                prev.startMinutes != t.startMinutes ||
+                prev.durationMinutes != t.durationMinutes ||
+                prev.reminder != t.reminder ||
+                prev.repeatRule != t.repeatRule ||
+                prev.completed != t.completed ||
+                prev.wontDo != t.wontDo ||
+                prev.title != t.title
+            if (changed) {
+                if (t.completed || t.wontDo || t.reminder == ReminderOption.NONE || t.startMinutes == null) {
+                    cancelForTask(context, t.id)
+                } else {
+                    scheduleForTask(context, t)
+                }
+            }
+        }
     }
 
     fun rescheduleAll(context: Context) {
