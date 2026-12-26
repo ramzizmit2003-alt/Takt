@@ -80,6 +80,7 @@ fun TaktApp(
     var state by remember { mutableStateOf(repo.loadState()) }
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
     LaunchedEffect(Unit) {
         val act = ctx as? android.app.Activity
         val remId = act?.intent?.getStringExtra("open_reminder_task_id")
@@ -148,7 +149,6 @@ fun TaktApp(
     var showAddFolderDialog by remember { mutableStateOf(false) }
     var editingFolderName by remember { mutableStateOf<String?>(null) }
     var showDrawerAddMenu by remember { mutableStateOf(false) }
-    var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
     var draggingListName by remember { mutableStateOf<String?>(null) }
     var dragAccumY by remember { mutableStateOf(0f) }
 
