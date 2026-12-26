@@ -56,7 +56,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 ensureChannel(nm)
 
                 val popupIntent = Intent(context, ReminderPopupActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
                     putExtra(EXTRA_TASK_ID, taskId)
                     putExtra(EXTRA_TASK_TITLE, title)
                 }

@@ -73,11 +73,11 @@ class ReminderPopupActivity : ComponentActivity() {
                         .background(Color.Black.copy(alpha = 0.45f))
                         .clickable { finish() }
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                        .padding(horizontal = 10.dp, vertical = 18.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(26.dp),
                         color = Color(0xFF1C1728),
                         shadowElevation = 12.dp,
                         modifier = Modifier
@@ -85,19 +85,19 @@ class ReminderPopupActivity : ComponentActivity() {
                             .clickable(enabled = false) {}
                     ) {
                         Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            modifier = Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             if (!showSnoozeGrid) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         listOf(dateStr, timeRangeStr).filter { it.isNotBlank() }.joinToString(", "),
                                         color = TaktPurpleGlow,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text(listName, color = Color.LightGray, fontSize = 12.sp)
+                                    Text(listName, color = Color.LightGray, fontSize = 14.sp)
                                     Spacer(Modifier.width(8.dp))
                                     IconButton(
                                         onClick = {
@@ -115,14 +115,14 @@ class ReminderPopupActivity : ComponentActivity() {
                                         modifier = Modifier.size(28.dp)
                                     ) { Icon(Icons.Default.Close, null, tint = Color.LightGray, modifier = Modifier.size(18.dp)) }
                                 }
-                                Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text(title, color = Color.White, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = { showSnoozeGrid = true },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2640)),
-                                        modifier = Modifier.weight(1f).height(46.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
+                                        modifier = Modifier.weight(1f).height(54.dp),
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                                     Button(
                                         onClick = {
                                             val cur = repo.loadState()
@@ -133,9 +133,9 @@ class ReminderPopupActivity : ComponentActivity() {
                                             finish()
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
-                                        modifier = Modifier.weight(1f).height(46.dp),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) { Text(if (isAr) "إتمام" else "Complete", color = Color.White) }
+                                        modifier = Modifier.weight(1f).height(54.dp),
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) { Text(if (isAr) "إتمام" else "Complete", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                                 }
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,7 +143,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                         Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (isAr) "تأجيل التذكير" else "Snooze", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (isAr) "تأجيل التذكير" else "Snooze", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                                 }
                                 val snoozeOpts = listOf(
                                     "15m" to 15L,
@@ -165,7 +165,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                                 finish()
                                             }
                                         ) {
-                                            Text(lbl, color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 12.dp).wrapContentWidth(Alignment.CenterHorizontally))
+                                            Text(lbl, color = TaktPurpleGlow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 15.dp).wrapContentWidth(Alignment.CenterHorizontally))
                                         }
                                     }
                                 }
@@ -181,7 +181,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                                 finish()
                                             }
                                         ) {
-                                            Text(lbl, color = TaktPurpleGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 12.dp).wrapContentWidth(Alignment.CenterHorizontally))
+                                            Text(lbl, color = TaktPurpleGlow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 15.dp).wrapContentWidth(Alignment.CenterHorizontally))
                                         }
                                     }
                                 }
