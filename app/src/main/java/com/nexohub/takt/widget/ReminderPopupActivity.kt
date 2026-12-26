@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.nexohub.takt.MainActivity
 import com.nexohub.takt.data.TaktDates
 import com.nexohub.takt.data.TaktRepository
+import com.nexohub.takt.data.ThemeMode
 import com.nexohub.takt.data.TimeFormatMode
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
@@ -53,7 +54,7 @@ class ReminderPopupActivity : ComponentActivity() {
         } ?: ""
 
         setContent {
-            TaktTheme(darkTheme = true) {
+            TaktTheme(ThemeMode.DARK) {
                 var showSnoozeGrid by remember { mutableStateOf(false) }
 
                 Box(
