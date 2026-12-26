@@ -22,6 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.OpenableColumns
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +49,38 @@ fun SettingsDialog(
     var section by remember { mutableIntStateOf(0) } // 0=Main, 1=TabBar, 2=Display, 3=DateTime, 4=Alerts, 5=Profile
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
+    var importStatus by remember { mutableStateOf("") }
+    var importIsError by remember { mutableStateOf(false) }
+    var lastImportedFile by remember { mutableStateOf("") }
+    var showPasteFallback by remember { mutableStateOf(false) }
+
+    val jsonFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                var displayName = "backup.json"
+                ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                        displayName = cursor.getString(nameIdx) ?: displayName
+                    }
+                }
+                val content = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw IllegalStateException("Empty file")
+                if (content.isBlank() || !content.trimStart().startsWith("{")) {
+                    throw IllegalArgumentException("Invalid JSON format")
+                }
+                lastImportedFile = displayName
+                onImportJson(content)
+                importIsError = false
+                importStatus = if (isAr) "تم استيراد الملف بنجاح: $displayName" else "Imported successfully: $displayName"
+            }.onFailure { err ->
+                importIsError = true
+                importStatus = if (isAr) "فشل قراءة الملف: ${err.message ?: "ملف غير صالح"}" else "Import failed: ${err.message ?: "Invalid JSON file"}"
+            }
+        }
+    }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheetCompat(onDismiss = { if (section != 0) section = 0 else onDismiss() }) {
@@ -67,6 +102,7 @@ fun SettingsDialog(
                         3 -> if (isAr) "التاريخ والوقت" else "Date & Time"
                         4 -> if (isAr) "الأصوات والتنبيهات" else "Sounds & Notifications"
                         5 -> if (isAr) "الحساب والإحصائيات" else "Profile & Stats"
+                        6 -> if (isAr) "استيراد البيانات" else "Import"
                         else -> if (isAr) "الإعدادات" else "Settings"
                     },
                     fontSize = 20.sp,
@@ -140,6 +176,23 @@ fun SettingsDialog(
                         }
 
                         HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable { section = 6; importStatus = "" }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.UploadFile, null, tint = TaktPurple, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isAr) "استيراد (Import)" else "Import", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(if (isAr) "اختر ملف JSON مباشرةً من الهاتف" else "Pick a .json file from your phone", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         // Backup / Restore JSON (shareable to Google Drive)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
@@ -147,7 +200,7 @@ fun SettingsDialog(
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (isAr) "نسخ احتياطي" else "Backup JSON", fontSize = 12.sp)
                             }
-                            OutlinedButton(onClick = { showImportDialog = true }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { section = 6; importStatus = "" }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (isAr) "استعادة" else "Restore JSON", fontSize = 12.sp)
@@ -340,6 +393,101 @@ fun SettingsDialog(
                             colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (isAr) "حفظ الحساب" else "Save Profile") }
+                    }
+                }
+
+                6 -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(Icons.Default.UploadFile, null, tint = TaktPurple, modifier = Modifier.size(42.dp))
+                                Text(
+                                    if (isAr) "استيراد نسخة احتياطية JSON" else "Import Takt JSON Backup",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (isAr) "اختر ملف .json من ذاكرة الهاتف بدون الحاجة للنسخ واللصق، حتى للملفات الكبيرة جداً."
+                                    else "Pick a .json file directly from your phone storage—no copy/paste needed, even for large backups.",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (isAr) "اختيار ملف JSON" else "Choose JSON File")
+                                }
+                                if (importStatus.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (importIsError) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFF10B981).copy(alpha = 0.16f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = importStatus,
+                                            color = if (importIsError) Color(0xFFEF4444) else Color(0xFF10B981),
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Optional collapsed paste fallback
+                        TextButton(
+                            onClick = { showPasteFallback = !showPasteFallback },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text(
+                                if (isAr) (if (showPasteFallback) "إخفاء خيار اللصق ▴" else "أو لصق نص JSON صغير ▾")
+                                else (if (showPasteFallback) "Hide paste option ▴" else "Or paste a small JSON snippet ▾"),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (showPasteFallback) {
+                            OutlinedTextField(
+                                value = importText,
+                                onValueChange = { importText = it },
+                                placeholder = { Text("Paste JSON here...") },
+                                modifier = Modifier.fillMaxWidth().height(150.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    val raw = importText.trim()
+                                    if (raw.startsWith("{")) {
+                                        onImportJson(raw)
+                                        importIsError = false
+                                        importStatus = if (isAr) "تم الاستيراد من النص بنجاح" else "Imported from pasted text"
+                                        importText = ""
+                                    } else {
+                                        importIsError = true
+                                        importStatus = if (isAr) "النص غير صالح كـ JSON" else "Invalid JSON text"
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (isAr) "استيراد النص" else "Import Pasted JSON") }
+                        }
                     }
                 }
             }
