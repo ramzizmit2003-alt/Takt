@@ -22,6 +22,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
@@ -43,7 +48,7 @@ fun SettingsDialog(
     var importText by remember { mutableStateOf("") }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
-    ModalBottomSheetCompat(onDismiss = onDismiss) {
+    ModalBottomSheetCompat(onDismiss = { if (section != 0) section = 0 else onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -427,67 +432,223 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
+private fun highlightSearchText(text: String, query: String): androidx.compose.ui.text.AnnotatedString {
+    if (query.isBlank()) return buildAnnotatedString { append(text) }
+    val lowerText = text.lowercase()
+    val lowerQ = query.lowercase()
+    return buildAnnotatedString {
+        append(text)
+        var start = 0
+        while (start < lowerText.length) {
+            val idx = lowerText.indexOf(lowerQ, start)
+            if (idx < 0) break
+            addStyle(
+                SpanStyle(
+                    color = TaktPurpleGlow,
+                    fontWeight = FontWeight.Bold,
+                    background = TaktPurple.copy(alpha = 0.24f)
+                ),
+                idx,
+                idx + lowerQ.length
+            )
+            start = idx + lowerQ.length
+        }
+    }
+}
+
+@Composable
 fun GlobalSearchDialog(
     state: TaktState,
     onPickTask: (TaskItem) -> Unit,
     onPickList: (String) -> Unit,
     onPickTag: (String) -> Unit,
+    onSaveAsFilter: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val isAr = state.settings.language == "ar"
     var query by remember { mutableStateOf("") }
     val q = query.trim()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(if (isAr) "ابحث في المهام، الوسوم، القوائم..." else "Search tasks, tags, lists...") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        text = {
-            LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (q.isNotBlank()) {
-                    val matchedTasks = state.tasks.filter {
-                        it.title.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true)
-                    }
-                    val matchedTags = state.tags.filter { it.contains(q, ignoreCase = true) }
-                    val matchedLists = state.lists.filter { it.contains(q, ignoreCase = true) }
+    val matchedTasks = remember(state.tasks, q) {
+        if (q.isBlank()) emptyList()
+        else state.tasks.filter {
+            it.title.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true)
+        }
+    }
+    val matchedLists = remember(state.lists, q) {
+        if (q.isBlank()) emptyList()
+        else state.lists.filter { it.contains(q, ignoreCase = true) }
+    }
+    val matchedTags = remember(state.tags, q) {
+        if (q.isBlank()) emptyList()
+        else state.tags.filter { it.contains(q, ignoreCase = true) }
+    }
+    val totalCount = matchedTasks.size + matchedLists.size + matchedTags.size
 
-                    if (matchedTasks.isNotEmpty()) {
-                        item { Text(if (isAr) "المهام" else "Tasks", fontSize = 11.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
-                        items(matchedTasks, key = { it.id }) { t ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { onPickTask(t); onDismiss() }.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(t.title, modifier = Modifier.weight(1f), fontSize = 13.sp)
-                                Text(t.listName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text(if (isAr) "ابحث في المهام، القوائم، الوسوم..." else "Search tasks, tags, lists...") },
+                        leadingIcon = { Icon(Icons.Default.Search, null, tint = TaktPurpleGlow) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Close, null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text(if (isAr) "إلغاء" else "Cancel", color = TaktPurpleGlow)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                if (q.isBlank()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(48.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                if (isAr) "عمّ تبحث؟" else "What do you want to search?",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (isAr) "اكتب كلمة للبحث في المهام والقوائم والوسوم" else "Type a keyword to search tasks, lists, and tags",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isAr) "$totalCount نتيجة" else "$totalCount search results",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onSaveAsFilter != null && q.isNotBlank()) {
+                            TextButton(onClick = { onSaveAsFilter(q); onDismiss() }) {
+                                Text(if (isAr) "حفظ كفلتر" else "Save as filter", color = TaktPurple, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
-                    if (matchedTags.isNotEmpty()) {
-                        item { Text(if (isAr) "الوسوم" else "Tags", fontSize = 11.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
-                        items(matchedTags) { tg ->
-                            Text("#$tg", modifier = Modifier.fillMaxWidth().clickable { onPickTag(tg); onDismiss() }.padding(8.dp))
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (matchedTasks.isNotEmpty()) {
+                            item {
+                                Text(if (isAr) "المهام" else "Tasks", fontSize = 12.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
+                            }
+                            items(matchedTasks, key = { it.id }) { t ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth().clickable { onPickTask(t); onDismiss() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = highlightSearchText(t.title, q),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (t.description.isNotBlank()) {
+                                                Text(
+                                                    text = highlightSearchText(t.description, q),
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(t.listName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
-                    }
-                    if (matchedLists.isNotEmpty()) {
-                        item { Text(if (isAr) "القوائم" else "Lists", fontSize = 11.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
-                        items(matchedLists) { ln ->
-                            Text("📋 $ln", modifier = Modifier.fillMaxWidth().clickable { onPickList(ln); onDismiss() }.padding(8.dp))
+                        if (matchedLists.isNotEmpty()) {
+                            item {
+                                Text(if (isAr) "القوائم" else "Lists", fontSize = 12.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
+                            }
+                            items(matchedLists) { ln ->
+                                val meta = state.listMetas.find { it.name == ln }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth().clickable { onPickList(ln); onDismiss() }
+                                ) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(meta?.icon ?: "📋", fontSize = 16.sp)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(highlightSearchText(ln, q), fontSize = 14.sp)
+                                    }
+                                }
+                            }
+                        }
+                        if (matchedTags.isNotEmpty()) {
+                            item {
+                                Text(if (isAr) "الوسوم" else "Tags", fontSize = 12.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
+                            }
+                            items(matchedTags) { tg ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth().clickable { onPickTag(tg); onDismiss() }
+                                ) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("#", color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(highlightSearchText(tg, q), fontSize = 14.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(if (isAr) "إغلاق" else "Close") } }
-    )
+        }
+    }
 }
 
 @Composable

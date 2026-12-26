@@ -120,6 +120,8 @@ class TaktRepository(private val context: Context) {
                 put("icon", m.icon)
                 put("colorHex", m.colorHex)
                 put("folderName", m.folderName)
+                put("pinned", m.pinned)
+                put("viewType", m.viewType)
             })
         }
         root.put("listMetas", listMetasArr)
@@ -139,6 +141,8 @@ class TaktRepository(private val context: Context) {
             tagMetasArr.put(JSONObject().apply {
                 put("name", tm.name)
                 put("colorHex", tm.colorHex)
+                put("pinned", tm.pinned)
+                put("parentTag", tm.parentTag)
             })
         }
         root.put("tagMetas", tagMetasArr)
@@ -152,6 +156,7 @@ class TaktRepository(private val context: Context) {
                 put("tagName", fl.tagName)
                 if (fl.priority != null) put("priority", fl.priority.name)
                 put("keyword", fl.keyword)
+                put("dateFilter", fl.dateFilter)
             })
         }
         root.put("filters", filtersArr)
@@ -330,7 +335,7 @@ class TaktRepository(private val context: Context) {
         val lma = root.optJSONArray("listMetas") ?: JSONArray()
         for (i in 0 until lma.length()) {
             val o = lma.optJSONObject(i) ?: continue
-            listMetas.add(ListMeta(o.optString("name"), o.optString("icon", "📋"), o.optString("colorHex", "#7C3AED"), o.optString("folderName", "")))
+            listMetas.add(ListMeta(o.optString("name"), o.optString("icon", "📋"), o.optString("colorHex", "#7C3AED"), o.optString("folderName", ""), o.optBoolean("pinned", false), o.optString("viewType", "List").ifBlank { "List" }))
         }
 
         val folders = mutableListOf<FolderMeta>()
@@ -344,7 +349,7 @@ class TaktRepository(private val context: Context) {
         val tma = root.optJSONArray("tagMetas") ?: JSONArray()
         for (i in 0 until tma.length()) {
             val o = tma.optJSONObject(i) ?: continue
-            tagMetas.add(TagMeta(o.optString("name"), o.optString("colorHex", "#A78BFA")))
+            tagMetas.add(TagMeta(o.optString("name"), o.optString("colorHex", "#A78BFA"), o.optBoolean("pinned", false), o.optString("parentTag", "")))
         }
 
         val filters = mutableListOf<FilterMeta>()
@@ -353,7 +358,7 @@ class TaktRepository(private val context: Context) {
             val o = fla.optJSONObject(i) ?: continue
             val prStr = o.optString("priority", "")
             val pr = if (prStr.isNotBlank()) runCatching { TaskPriority.valueOf(prStr) }.getOrNull() else null
-            filters.add(FilterMeta(o.optString("id"), o.optString("name"), o.optString("listName", ""), o.optString("tagName", ""), pr, o.optString("keyword", "")))
+            filters.add(FilterMeta(o.optString("id"), o.optString("name"), o.optString("listName", ""), o.optString("tagName", ""), pr, o.optString("keyword", ""), o.optString("dateFilter", "")))
         }
 
         val habits = mutableListOf<HabitItem>()

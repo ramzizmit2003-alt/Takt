@@ -2,6 +2,7 @@ package com.nexohub.takt.ui
 
 import android.app.Activity
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -784,6 +785,7 @@ fun FocusScreen(
 
     // Minimal Digital Full-Screen Clock ONLY
     if (isFullScreen) {
+        BackHandler(enabled = true) { isFullScreen = false }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -805,6 +807,10 @@ fun FocusScreen(
     // Full-screen Focus Details / Statistics View
     val activeDetailsPreset = detailsTimer
     if (activeDetailsPreset != null || showAllStats) {
+        BackHandler(enabled = true) {
+            detailsTimer = null
+            showAllStats = false
+        }
         val currentPreset = activeDetailsPreset?.let { dp -> timers.find { it.id == dp.id } ?: dp }
         val filteredSessions = if (currentPreset != null) {
             focusSessions.filter {

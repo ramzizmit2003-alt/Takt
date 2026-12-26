@@ -205,7 +205,9 @@ data class ListMeta(
     val name: String,
     val icon: String = "📋",
     val colorHex: String = "#7C3AED",
-    val folderName: String = ""
+    val folderName: String = "",
+    val pinned: Boolean = false,
+    val viewType: String = "List"
 )
 
 data class FolderMeta(
@@ -216,7 +218,9 @@ data class FolderMeta(
 
 data class TagMeta(
     val name: String,
-    val colorHex: String = "#A78BFA"
+    val colorHex: String = "#A78BFA",
+    val pinned: Boolean = false,
+    val parentTag: String = ""
 )
 
 data class FilterMeta(
@@ -225,7 +229,8 @@ data class FilterMeta(
     val listName: String = "",
     val tagName: String = "",
     val priority: TaskPriority? = null,
-    val keyword: String = ""
+    val keyword: String = "",
+    val dateFilter: String = ""
 )
 
 data class UserProfile(

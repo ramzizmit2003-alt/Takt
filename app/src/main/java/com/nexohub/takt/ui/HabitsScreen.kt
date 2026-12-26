@@ -1362,7 +1362,7 @@ private fun HabitCreatorWizardDialog(
     val isEditingExisting = initial.name.isNotBlank()
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (step == 1) step = 0 else onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
