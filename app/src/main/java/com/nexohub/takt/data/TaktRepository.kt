@@ -202,12 +202,31 @@ class TaktRepository(private val context: Context) {
                 put("id", ft.id)
                 put("name", ft.name)
                 put("icon", ft.icon)
+                put("monogramLetter", ft.monogramLetter)
+                put("monogramColorHex", ft.monogramColorHex)
                 put("durationMinutes", ft.durationMinutes)
                 if (ft.linkedTaskId != null) put("linkedTaskId", ft.linkedTaskId)
                 if (ft.linkedHabitId != null) put("linkedHabitId", ft.linkedHabitId)
             })
         }
         root.put("focusTimers", timersArr)
+
+        val sessionsArr = JSONArray()
+        state.focusSessions.forEach { fs ->
+            sessionsArr.put(JSONObject().apply {
+                put("id", fs.id)
+                if (fs.timerId != null) put("timerId", fs.timerId)
+                put("label", fs.label)
+                put("dateIso", fs.dateIso)
+                put("startMinutes", fs.startMinutes)
+                put("durationMinutes", fs.durationMinutes)
+                put("pomoCount", fs.pomoCount)
+                put("note", fs.note)
+                if (fs.linkedTaskId != null) put("linkedTaskId", fs.linkedTaskId)
+                if (fs.linkedHabitId != null) put("linkedHabitId", fs.linkedHabitId)
+            })
+        }
+        root.put("focusSessions", sessionsArr)
 
         val s = state.settings
         root.put("settings", JSONObject().apply {
@@ -387,7 +406,29 @@ class TaktRepository(private val context: Context) {
                     id = o.optString("id"),
                     name = o.optString("name"),
                     icon = o.optString("icon", "🍅"),
+                    monogramLetter = o.optString("monogramLetter", ""),
+                    monogramColorHex = o.optString("monogramColorHex", "#7C3AED").ifBlank { "#7C3AED" },
                     durationMinutes = o.optInt("durationMinutes", 25).coerceAtLeast(1),
+                    linkedTaskId = if (o.has("linkedTaskId") && !o.isNull("linkedTaskId")) o.optString("linkedTaskId") else null,
+                    linkedHabitId = if (o.has("linkedHabitId") && !o.isNull("linkedHabitId")) o.optString("linkedHabitId") else null
+                )
+            )
+        }
+
+        val focusSessions = mutableListOf<FocusSessionRecord>()
+        val fsa = root.optJSONArray("focusSessions") ?: JSONArray()
+        for (i in 0 until fsa.length()) {
+            val o = fsa.optJSONObject(i) ?: continue
+            focusSessions.add(
+                FocusSessionRecord(
+                    id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                    timerId = if (o.has("timerId") && !o.isNull("timerId")) o.optString("timerId") else null,
+                    label = o.optString("label", "Focus").ifBlank { "Focus" },
+                    dateIso = o.optString("dateIso", TaktDates.todayIso()).ifBlank { TaktDates.todayIso() },
+                    startMinutes = o.optInt("startMinutes", 9 * 60).coerceIn(0, 1439),
+                    durationMinutes = o.optInt("durationMinutes", 25).coerceIn(1, 1440),
+                    pomoCount = o.optInt("pomoCount", 1).coerceIn(1, 50),
+                    note = o.optString("note", ""),
                     linkedTaskId = if (o.has("linkedTaskId") && !o.isNull("linkedTaskId")) o.optString("linkedTaskId") else null,
                     linkedHabitId = if (o.has("linkedHabitId") && !o.isNull("linkedHabitId")) o.optString("linkedHabitId") else null
                 )
@@ -455,6 +496,7 @@ class TaktRepository(private val context: Context) {
             filters = filters,
             habits = habits,
             focusTimers = timers,
+            focusSessions = focusSessions,
             focusMinutesToday = root.optInt("focusMinutesToday", 0),
             settings = settings,
             user = user

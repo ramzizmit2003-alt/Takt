@@ -181,7 +181,22 @@ data class FocusTimerPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val icon: String = "🍅",
+    val monogramLetter: String = "",
+    val monogramColorHex: String = "#7C3AED",
     val durationMinutes: Int = 25,
+    val linkedTaskId: String? = null,
+    val linkedHabitId: String? = null
+)
+
+data class FocusSessionRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val timerId: String? = null,
+    val label: String = "Focus",
+    val dateIso: String = TaktDates.todayIso(),
+    val startMinutes: Int = 9 * 60,
+    val durationMinutes: Int = 25,
+    val pomoCount: Int = 1,
+    val note: String = "",
     val linkedTaskId: String? = null,
     val linkedHabitId: String? = null
 )
@@ -264,6 +279,7 @@ data class TaktState(
     val filters: List<FilterMeta> = emptyList(),
     val habits: List<HabitItem> = emptyList(),
     val focusTimers: List<FocusTimerPreset> = emptyList(),
+    val focusSessions: List<FocusSessionRecord> = emptyList(),
     val focusMinutesToday: Int = 0,
     val settings: TaktSettings = TaktSettings(),
     val user: UserProfile = UserProfile()

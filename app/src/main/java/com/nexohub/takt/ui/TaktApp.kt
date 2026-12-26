@@ -562,7 +562,7 @@ fun TaktApp(
                                     val hasTodayCat = remember(state.tasks, todayIso) {
                                         state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso == todayIso }
                                     }
-                                    val hasHabitCat = remember(state.habits) { state.habits.isNotEmpty() }
+                                    val hasHabitCat = remember(state.habits, todayIso) { state.habits.any { todayIso !in it.completedDates } }
                                     val chipList = remember(hasOverdueCat, hasTodayCat, hasHabitCat) {
                                         buildList {
                                             if (hasOverdueCat) add("Overdue")
@@ -1355,16 +1355,70 @@ fun TaktApp(
                             tasks = state.tasks,
                             habits = state.habits,
                             timers = state.focusTimers,
+                            focusSessions = state.focusSessions,
                             focusMinutesToday = state.focusMinutesToday,
                             settings = state.settings,
                             linkedTaskInitial = focusLinkedTask,
                             onClearLinkedInitial = { focusLinkedTask = null },
                             onAddTimer = { preset -> persist(state.copy(focusTimers = state.focusTimers + preset)) },
-                            onSessionFinished = { mins, taskId, _ ->
+                            onUpdateTimer = { preset ->
+                                persist(state.copy(focusTimers = state.focusTimers.map { if (it.id == preset.id) preset else it }))
+                            },
+                            onDeleteTimer = { timerId ->
+                                persist(state.copy(focusTimers = state.focusTimers.filterNot { it.id == timerId }))
+                            },
+                            onAddFocusSession = { rec ->
+                                val updTasks = if (rec.linkedTaskId != null) {
+                                    state.tasks.map { if (it.id == rec.linkedTaskId) it.copy(focusedMinutes = it.focusedMinutes + rec.durationMinutes) else it }
+                                } else state.tasks
+                                val addToday = if (rec.dateIso == TaktDates.todayIso()) rec.durationMinutes else 0
+                                persist(state.copy(
+                                    tasks = updTasks,
+                                    focusSessions = state.focusSessions + rec,
+                                    focusMinutesToday = state.focusMinutesToday + addToday
+                                ))
+                            },
+                            onUpdateFocusSession = { rec ->
+                                val old = state.focusSessions.find { it.id == rec.id }
+                                val oldToday = if (old?.dateIso == TaktDates.todayIso()) old.durationMinutes else 0
+                                val newToday = if (rec.dateIso == TaktDates.todayIso()) rec.durationMinutes else 0
+                                val deltaToday = (newToday - oldToday)
+                                persist(state.copy(
+                                    focusSessions = state.focusSessions.map { if (it.id == rec.id) rec else it },
+                                    focusMinutesToday = (state.focusMinutesToday + deltaToday).coerceAtLeast(0)
+                                ))
+                            },
+                            onDeleteFocusSession = { recId ->
+                                val old = state.focusSessions.find { it.id == recId }
+                                val subToday = if (old?.dateIso == TaktDates.todayIso()) old.durationMinutes else 0
+                                persist(state.copy(
+                                    focusSessions = state.focusSessions.filterNot { it.id == recId },
+                                    focusMinutesToday = (state.focusMinutesToday - subToday).coerceAtLeast(0)
+                                ))
+                            },
+                            onUpdateSettings = { s -> persist(state.copy(settings = s)) },
+                            onSessionFinished = { mins, taskId, note ->
+                                val cal = java.util.Calendar.getInstance()
+                                val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+                                val startMin = (nowMin - mins).coerceIn(0, 1439)
+                                val matchedTask = taskId?.let { id -> state.tasks.find { it.id == id } }
+                                val rec = FocusSessionRecord(
+                                    label = matchedTask?.title ?: "Focus",
+                                    dateIso = TaktDates.todayIso(),
+                                    startMinutes = startMin,
+                                    durationMinutes = mins,
+                                    pomoCount = 1,
+                                    note = note,
+                                    linkedTaskId = taskId
+                                )
                                 val updTasks = if (taskId != null) {
                                     state.tasks.map { if (it.id == taskId) it.copy(focusedMinutes = it.focusedMinutes + mins) else it }
                                 } else state.tasks
-                                persist(state.copy(tasks = updTasks, focusMinutesToday = state.focusMinutesToday + mins))
+                                persist(state.copy(
+                                    tasks = updTasks,
+                                    focusSessions = state.focusSessions + rec,
+                                    focusMinutesToday = state.focusMinutesToday + mins
+                                ))
                             }
                         )
                     }
