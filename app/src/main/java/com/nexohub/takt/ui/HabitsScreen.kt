@@ -1286,8 +1286,7 @@ private fun HabitCreatorWizardDialog(
                                     )
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         reminders.sorted().forEach { timeStr ->
                                             Row(
