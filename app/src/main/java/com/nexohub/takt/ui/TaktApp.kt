@@ -1278,7 +1278,7 @@ fun TaktApp(
                                     BackHandler(enabled = true) { showQuickAddBar = false }
                                     LaunchedEffect(Unit) {
                                         kotlinx.coroutines.delay(80)
-                                        try { quickFocusRequester.requestFocus() } catch (_: Exception) {}
+                                        runCatching { quickFocusRequester.requestFocus() }
                                     }
                                     val hashMatch = remember(quickTitle) { Regex("#([\\p{L}\\p{N}_-]*)$").find(quickTitle) }
                                     val tildeMatch = remember(quickTitle) { Regex("~([\\p{L}\\p{N}_-]*)$").find(quickTitle) }

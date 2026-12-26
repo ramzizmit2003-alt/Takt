@@ -219,6 +219,18 @@ fun WeekCalendarScreen(
         }
     }
     val minuteToYDp: (Int) -> androidx.compose.ui.unit.Dp = { min -> minuteToYFloat(min).dp }
+    val minuteToYPx: (Int) -> Float = { min -> with(density) { minuteToYFloat(min).dp.toPx() } }
+    var nowMinutes by remember {
+        val cal = java.util.Calendar.getInstance()
+        mutableIntStateOf(cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000L)
+            val cal = java.util.Calendar.getInstance()
+            nowMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        }
+    }
     val yPxToMinute: (Float) -> Int = { yPx ->
         val yDp = with(density) { yPx.toDp().value }.coerceIn(0f, hourTopFloats[24])
         when {
@@ -819,6 +831,8 @@ fun WeekCalendarScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(max = 92.dp)
+                                    .verticalScroll(rememberScrollState())
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
                                     .padding(start = timeAxisWidth, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1218,14 +1232,19 @@ fun WeekCalendarScreen(
                                                             .clip(RoundedCornerShape(6.dp))
                                                             .background(
                                                                 calPriorityColor(t.priority).copy(
-                                                                    alpha = if (t.completed) 0.45f else if (isEditing || isSelected) 1f else 0.9f
+                                                                    alpha = when {
+                                                                        t.completed -> 0.4f
+                                                                        isEditing || isSelected -> 1f
+                                                                        iso < todayIso -> 0.56f
+                                                                        else -> 0.92f
+                                                                    }
                                                                 )
                                                             )
                                                             .then(
                                                                 if (isSelected || isEditing) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
                                                                 else Modifier
                                                             )
-                                                            .pointerInput(t.id, t.startMinutes, t.durationMinutes, t.dueDateIso, colWidthPx, pxPerMin) {
+                                                            .pointerInput(t.id, t.startMinutes, t.durationMinutes, t.dueDateIso, colWidthPx, hourHeightDp, collapseEarlyMorning, collapseLateNight) {
                                                                 val touchSlop = viewConfiguration.touchSlop
                                                                 val longPressMs = viewConfiguration.longPressTimeoutMillis
                                                                 awaitEachGesture {
@@ -1273,7 +1292,8 @@ fun WeekCalendarScreen(
                                                                                 cumDx += delta.x
                                                                                 cumDy += delta.y
                                                                                 change.consume()
-                                                                                val newMinRaw = (t.startMinutes ?: 0) + (cumDy / pxPerMin)
+                                                                                val baseY = minuteToYPx(t.startMinutes ?: 0)
+                                                                                val newMinRaw = yPxToMinute(baseY + cumDy)
                                                                                 val snapped = (newMinRaw / 15f).roundToInt() * 15
                                                                                 editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
                                                                                 val colDelta = (cumDx / colWidthPx).roundToInt()
@@ -1297,14 +1317,15 @@ fun WeekCalendarScreen(
                                                             .padding(horizontal = 3.dp, vertical = 2.dp)
                                                     ) {
                                                         Column {
+                                                            val allowWrap = dur >= 120 && segW >= 42.dp
                                                             Text(
                                                                 t.title,
                                                                 color = Color.White,
                                                                 fontSize = 9.5.sp,
                                                                 lineHeight = 11.sp,
                                                                 fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
-                                                                softWrap = false,
+                                                                maxLines = if (allowWrap) 2 else 1,
+                                                                softWrap = allowWrap,
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 textDecoration = if (t.completed) TextDecoration.LineThrough else null
                                                             )
@@ -1331,7 +1352,7 @@ fun WeekCalendarScreen(
                                                                 .clip(CircleShape)
                                                                 .background(Color.White)
                                                                 .border(2.dp, TaktPurple, CircleShape)
-                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, pxPerMin) {
+                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, hourHeightDp, collapseEarlyMorning, collapseLateNight) {
                                                                     var cumDy = 0f
                                                                     detectDragGestures(
                                                                         onDragStart = {
@@ -1346,8 +1367,8 @@ fun WeekCalendarScreen(
                                                                             cumDy += dragAmount.y
                                                                             val origStart = t.startMinutes ?: 0
                                                                             val origEnd = origStart + t.durationMinutes.coerceIn(15, 1440)
-                                                                            val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
-                                                                            val newStart = (origStart + deltaMin).coerceIn(0, (origEnd - 15).coerceAtLeast(0))
+                                                                            val targetMin = (yPxToMinute(minuteToYPx(origStart) + cumDy) / 15f).roundToInt() * 15
+                                                                            val newStart = targetMin.coerceIn(0, (origEnd - 15).coerceAtLeast(0))
                                                                             editDraftStartMin = newStart
                                                                             editDraftDurationMin = (origEnd - newStart).coerceAtLeast(15)
                                                                         },
@@ -1371,7 +1392,7 @@ fun WeekCalendarScreen(
                                                                 .clip(CircleShape)
                                                                 .background(Color.White)
                                                                 .border(2.dp, TaktPurple, CircleShape)
-                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, pxPerMin) {
+                                                                .pointerInput(t.id, t.startMinutes, t.durationMinutes, hourHeightDp, collapseEarlyMorning, collapseLateNight) {
                                                                     var cumDy = 0f
                                                                     detectDragGestures(
                                                                         onDragStart = {
@@ -1384,10 +1405,11 @@ fun WeekCalendarScreen(
                                                                         onDrag = { change, dragAmount ->
                                                                             change.consume()
                                                                             cumDy += dragAmount.y
+                                                                            val origStart = t.startMinutes ?: 0
                                                                             val origDur = t.durationMinutes.coerceIn(15, 1440)
-                                                                            val deltaMin = ((cumDy / pxPerMin) / 15f).roundToInt() * 15
+                                                                            val targetEnd = (yPxToMinute(minuteToYPx(origStart + origDur) + cumDy) / 15f).roundToInt() * 15
                                                                             val maxDur = (1440 - editDraftStartMin).coerceAtLeast(15)
-                                                                            editDraftDurationMin = (origDur + deltaMin).coerceIn(15, maxDur)
+                                                                            editDraftDurationMin = (targetEnd - editDraftStartMin).coerceIn(15, maxDur)
                                                                         },
                                                                         onDragEnd = {
                                                                             val fDate = editDraftDateIso
@@ -1405,6 +1427,30 @@ fun WeekCalendarScreen(
                                             }
                                         }
                                     }
+                                }
+
+                                // 4.5. Live current-time red indicator line + dot on Today's column
+                                val todayColIdx = visibleDays.indexOf(todayIso)
+                                if (todayColIdx >= 0 && gridRootSize.width > 0) {
+                                    val nowY = minuteToYDp(nowMinutes)
+                                    val gridWdpNow = with(density) { gridRootSize.width.toDp() }
+                                    val colsWdpNow = (gridWdpNow - timeAxisWidth).coerceAtLeast(1.dp)
+                                    val colWdpNow = colsWdpNow / visibleDays.size.coerceAtLeast(1).toFloat()
+                                    val lineStartX = timeAxisWidth + colWdpNow * todayColIdx
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = lineStartX - 3.dp, y = nowY - 3.dp)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFEF4444))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = lineStartX, y = nowY - 0.75.dp)
+                                            .width(colWdpNow)
+                                            .height(1.5.dp)
+                                            .background(Color(0xFFEF4444))
+                                    )
                                 }
 
                                 // 5. Non-blocking floating action bar ABOVE selected task (Done | Duplicate | Delete)
