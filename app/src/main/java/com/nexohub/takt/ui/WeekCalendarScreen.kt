@@ -188,6 +188,58 @@ fun WeekCalendarScreen(
     val hourHeight = hourHeightDp.dp
     val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
     val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
+    val quietBandDp = 34f
+    val hourSpanFloats = remember(hourHeightDp, collapseEarlyMorning, collapseLateNight) {
+        FloatArray(24) { h ->
+            when {
+                collapseEarlyMorning && h == 0 -> quietBandDp
+                collapseEarlyMorning && h in 1..5 -> 0f
+                collapseLateNight && h == 21 -> quietBandDp
+                collapseLateNight && h in 22..23 -> 0f
+                else -> hourHeightDp
+            }
+        }
+    }
+    val hourTopFloats = remember(hourSpanFloats) {
+        FloatArray(25).also { arr ->
+            for (i in 0..23) arr[i + 1] = arr[i] + hourSpanFloats[i]
+        }
+    }
+    val totalGridHeight = hourTopFloats[24].dp
+    val minuteToYFloat: (Int) -> Float = { min ->
+        val m = min.coerceIn(0, 1440)
+        when {
+            collapseEarlyMorning && m < 360 -> hourTopFloats[0] + (m / 360f) * quietBandDp
+            collapseLateNight && m >= 1260 -> hourTopFloats[21] + ((m - 1260) / 180f) * quietBandDp
+            else -> {
+                val h = (m / 60).coerceIn(0, 23)
+                val frac = (m % 60) / 60f
+                hourTopFloats[h] + frac * hourSpanFloats[h]
+            }
+        }
+    }
+    val minuteToYDp: (Int) -> androidx.compose.ui.unit.Dp = { min -> minuteToYFloat(min).dp }
+    val yPxToMinute: (Float) -> Int = { yPx ->
+        val yDp = with(density) { yPx.toDp().value }.coerceIn(0f, hourTopFloats[24])
+        when {
+            collapseEarlyMorning && yDp < hourTopFloats[6] ->
+                ((yDp / quietBandDp) * 360f).roundToInt().coerceIn(0, 359)
+            collapseLateNight && yDp >= hourTopFloats[21] ->
+                (1260f + ((yDp - hourTopFloats[21]) / quietBandDp) * 180f).roundToInt().coerceIn(1260, 1440)
+            else -> {
+                var found = 1440
+                for (h in 0..23) {
+                    val span = hourSpanFloats[h]
+                    if (span > 0f && yDp >= hourTopFloats[h] && yDp < hourTopFloats[h + 1]) {
+                        val frac = (yDp - hourTopFloats[h]) / span
+                        found = (h * 60 + frac * 60f).roundToInt().coerceIn(0, 1440)
+                        break
+                    }
+                }
+                found
+            }
+        }
+    }
     val timeAxisWidth = 52.dp
     val timeAxisWidthPx = with(density) { timeAxisWidth.toPx() }
 
@@ -340,8 +392,8 @@ fun WeekCalendarScreen(
             val colW = colsWidth / visibleDays.size.toFloat()
             val colIdx = (relX / colW).toInt().coerceIn(0, visibleDays.lastIndex)
             arrangeDragPreviewIso = visibleDays[colIdx]
-            val relY = (rootPos.y - gridRootPos.y).coerceIn(0f, hourHeightPx * 24f)
-            val rawMin = ((relY / pxPerMin) / 15f).roundToInt() * 15
+            val relY = (rootPos.y - gridRootPos.y).coerceAtLeast(0f)
+            val rawMin = (yPxToMinute(relY) / 15f).roundToInt() * 15
             arrangeDragPreviewMin = rawMin.coerceIn(0, 1410)
         }
     }
@@ -887,64 +939,60 @@ fun WeekCalendarScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(hourHeight * 24)
+                                    .height(totalGridHeight)
                                     .onGloballyPositioned { coords ->
                                         gridRootPos = coords.positionInRoot()
                                         gridRootSize = coords.size
                                     }
                             ) {
-                                // 1. Hour rows & subtle Today column highlight
+                                // 1. Hour rows & subtle Today column highlight (with real quiet-hour collapse bands)
                                 for (h in 0..23) {
+                                    val rowSpan = hourSpanFloats[h]
+                                    if (rowSpan <= 0f) continue
+                                    val rowH = rowSpan.dp
                                     val lbl = formatCompactTime(h * 60, is24h)
+                                    val isCollapsedBand = (h == 0 && collapseEarlyMorning) || (h == 21 && collapseLateNight)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .offset(y = hourHeight * h)
-                                            .height(hourHeight)
+                                            .offset(y = hourTopFloats[h].dp)
+                                            .height(rowH)
                                     ) {
-                                        Box(modifier = Modifier.width(timeAxisWidth).padding(end = 4.dp)) {
+                                        Box(modifier = Modifier.width(timeAxisWidth).fillMaxHeight().padding(end = 4.dp)) {
                                             Text(
                                                 lbl,
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier.fillMaxWidth().align(Alignment.TopEnd),
                                                 fontSize = 9.sp,
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 textAlign = TextAlign.End,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (isCollapsedBand) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            if (h == 0) {
-                                                Text(
-                                                    "↕",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (collapseEarlyMorning) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            if (h == 0 || h == 21) {
+                                                val isActive = if (h == 0) collapseEarlyMorning else collapseLateNight
+                                                Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(top = 12.dp, end = 2.dp)
-                                                        .clip(CircleShape)
+                                                        .align(if (isActive) Alignment.BottomCenter else Alignment.CenterEnd)
+                                                        .padding(bottom = if (isActive) 2.dp else 0.dp, end = if (isActive) 0.dp else 2.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(
+                                                            if (isActive) TaktPurple.copy(alpha = 0.35f)
+                                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                        )
                                                         .clickable {
-                                                            collapseEarlyMorning = !collapseEarlyMorning
-                                                            hourHeightDp = if (collapseEarlyMorning) 44f else 56f
+                                                            if (h == 0) collapseEarlyMorning = !collapseEarlyMorning
+                                                            else collapseLateNight = !collapseLateNight
                                                         }
-                                                        .padding(horizontal = 4.dp)
-                                                )
-                                            }
-                                            if (h == 21) {
-                                                Text(
-                                                    "↕",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (collapseLateNight) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(top = 12.dp, end = 2.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable {
-                                                            collapseLateNight = !collapseLateNight
-                                                            hourHeightDp = if (collapseLateNight) 44f else 56f
-                                                        }
-                                                        .padding(horizontal = 4.dp)
-                                                )
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        "↕",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isActive) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                         visibleDays.forEach { iso ->
@@ -952,8 +1000,14 @@ fun WeekCalendarScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .height(hourHeight)
-                                                    .background(if (isTodayCol) TaktPurple.copy(alpha = 0.08f) else Color.Transparent)
+                                                    .height(rowH)
+                                                    .background(
+                                                        when {
+                                                            isCollapsedBand -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.14f)
+                                                            isTodayCol -> TaktPurple.copy(alpha = 0.08f)
+                                                            else -> Color.Transparent
+                                                        }
+                                                    )
                                                     .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f))
                                             )
                                         }
@@ -962,7 +1016,7 @@ fun WeekCalendarScreen(
 
                                 // 2. Exact highlighted time labels on the left time axis (during drag/resize/create)
                                 axisHighlightTimes.distinct().forEach { mins ->
-                                    val yDp = (hourHeight * (mins / 60f) - 8.dp).coerceAtLeast(0.dp)
+                                    val yDp = (minuteToYDp(mins) - 8.dp).coerceAtLeast(0.dp)
                                     Text(
                                         formatCompactTime(mins, is24h),
                                         fontSize = 8.5.sp,
@@ -984,15 +1038,15 @@ fun WeekCalendarScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(hourHeight * 24)
+                                        .height(totalGridHeight)
                                         .padding(start = timeAxisWidth)
                                 ) {
                                     visibleDays.forEach { iso ->
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(hourHeight * 24)
-                                                .pointerInput(iso, hourHeightPx) {
+                                                .height(totalGridHeight)
+                                                .pointerInput(iso, hourHeightPx, collapseEarlyMorning, collapseLateNight) {
                                                     val touchSlop = viewConfiguration.touchSlop
                                                     val longPressMs = viewConfiguration.longPressTimeoutMillis
                                                     awaitEachGesture {
@@ -1018,7 +1072,7 @@ fun WeekCalendarScreen(
                                                             if (selectedTaskId != null) {
                                                                 selectedTaskId = null
                                                             } else {
-                                                                val h = ((downPos.y / hourHeightPx).toInt()).coerceIn(0, 23)
+                                                                val h = (yPxToMinute(downPos.y) / 60).coerceIn(0, 23)
                                                                 quickAddDraft = QuickAddDraft(iso, h * 60, 60)
                                                             }
                                                         } else if (!movedBeforeLongPress && !releasedAsTap) {
@@ -1027,7 +1081,7 @@ fun WeekCalendarScreen(
                                                             var dur = 60
                                                             try {
                                                                 selectedTaskId = null
-                                                                val rawMin = ((downPos.y / pxPerMin) / 15f).roundToInt() * 15
+                                                                val rawMin = (yPxToMinute(downPos.y) / 15f).roundToInt() * 15
                                                                 val sMin = rawMin.coerceIn(0, 1410)
                                                                 dragCreateDayIso = iso
                                                                 dragCreateStartMin = sMin
@@ -1036,7 +1090,7 @@ fun WeekCalendarScreen(
                                                                     val event = awaitPointerEvent()
                                                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                                                     change.consume()
-                                                                    val curMin = ((change.position.y / pxPerMin) / 15f).roundToInt() * 15
+                                                                    val curMin = (yPxToMinute(change.position.y) / 15f).roundToInt() * 15
                                                                     val clamped = curMin.coerceIn(0, 1440)
                                                                     if (clamped >= dragCreateStartMin + 15) {
                                                                         dragCreateEndMin = clamped
@@ -1066,8 +1120,8 @@ fun WeekCalendarScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .padding(horizontal = 1.dp)
-                                                        .offset(y = hourHeight * (s / 60f))
-                                                        .height((hourHeight * (dur / 60f)).coerceAtLeast(28.dp))
+                                                        .offset(y = minuteToYDp(s))
+                                                        .height((minuteToYDp(s + dur) - minuteToYDp(s)).coerceAtLeast(28.dp))
                                                         .clip(RoundedCornerShape(6.dp))
                                                         .background(TaktPurple.copy(alpha = 0.88f))
                                                         .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
@@ -1106,8 +1160,8 @@ fun WeekCalendarScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .padding(horizontal = 1.dp)
-                                                        .offset(y = hourHeight * (s / 60f))
-                                                        .height((hourHeight * (dur / 60f)).coerceAtLeast(28.dp))
+                                                        .offset(y = minuteToYDp(s))
+                                                        .height((minuteToYDp(s + dur) - minuteToYDp(s)).coerceAtLeast(28.dp))
                                                         .clip(RoundedCornerShape(6.dp))
                                                         .background(calPriorityColor(dt.priority).copy(alpha = 0.88f))
                                                         .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
@@ -1127,7 +1181,7 @@ fun WeekCalendarScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(hourHeight * 24)
+                                        .height(totalGridHeight)
                                         .padding(start = timeAxisWidth)
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
@@ -1136,25 +1190,26 @@ fun WeekCalendarScreen(
                                             effDate == iso && !it.isAllDay && it.startMinutes != null
                                         }
                                         val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
-                                        BoxWithConstraints(modifier = Modifier.weight(1f).height(hourHeight * 24)) {
+                                        BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
                                             val totalColW = maxWidth
                                             timed.forEach { t ->
                                                 val isEditing = activeEditTaskId == t.id
                                                 val isSelected = selectedTaskId == t.id
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
                                                 val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
-                                                val topDp = hourHeight * (start / 60f)
-                                                val hDp = (hourHeight * (dur / 60f) - 2.5.dp).coerceAtLeast(20.dp)
+                                                val topDp = minuteToYDp(start)
+                                                val endDp = minuteToYDp(start + dur)
+                                                val hDp = (endDp - topDp - 2.5.dp).coerceAtLeast(20.dp)
                                                 val laneInfo = laneMap[t.id] ?: CalendarLaneInfo(0, 1)
                                                 val segW = totalColW / laneInfo.laneCount.toFloat()
                                                 val xOff = segW * laneInfo.lane.toFloat()
 
                                                 Box(
                                                     modifier = Modifier
-                                                        .width(segW)
-                                                        .padding(horizontal = 1.5.dp, vertical = 1.dp)
                                                         .offset(x = xOff, y = topDp)
+                                                        .width(segW)
                                                         .height(hDp)
+                                                        .padding(horizontal = 1.5.dp, vertical = 1.dp)
                                                 ) {
                                                     // Main task block body (tap = edit, long-press = select + direct drag move!)
                                                     Box(
@@ -1253,12 +1308,14 @@ fun WeekCalendarScreen(
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 textDecoration = if (t.completed) TextDecoration.LineThrough else null
                                                             )
-                                                            if (dur >= 45) {
+                                                            if (dur >= 45 && segW >= 54.dp) {
                                                                 Text(
                                                                     formatCompactTime(start, is24h),
                                                                     color = Color.White.copy(alpha = 0.85f),
                                                                     fontSize = 8.sp,
-                                                                    maxLines = 1
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
                                                         }
@@ -1357,20 +1414,28 @@ fun WeekCalendarScreen(
                                 if (selTask != null && activeEditTaskId == null) {
                                     val taskStartMin = (selTask.startMinutes ?: 0).coerceIn(0, 1425)
                                     val taskDurMin = selTask.durationMinutes.coerceIn(15, 1440)
-                                    val taskTopDp = hourHeight * (taskStartMin / 60f)
-                                    val taskHeightDp = (hourHeight * (taskDurMin / 60f)).coerceAtLeast(24.dp)
+                                    val taskTopDp = minuteToYDp(taskStartMin)
+                                    val taskHeightDp = (minuteToYDp(taskStartMin + taskDurMin) - taskTopDp).coerceAtLeast(24.dp)
                                     val barY = if (taskTopDp < 60.dp) {
                                         taskTopDp + taskHeightDp + 14.dp
                                     } else {
-                                        taskTopDp - 54.dp
+                                        taskTopDp - 50.dp
                                     }
+                                    val gridWdp = with(density) { gridRootSize.width.toDp() }.coerceAtLeast(260.dp)
+                                    val pillWdp = 196.dp
+                                    val colsWdp = (gridWdp - timeAxisWidth).coerceAtLeast(pillWdp)
+                                    val colWdp = colsWdp / visibleDays.size.coerceAtLeast(1).toFloat()
+                                    val selColIdx = visibleDays.indexOf(selTask.dueDateIso).coerceAtLeast(0)
+                                    val desiredX = timeAxisWidth + colWdp * (selColIdx + 0.5f) - (pillWdp / 2f)
+                                    val maxX = (gridWdp - pillWdp - 4.dp).coerceAtLeast(timeAxisWidth)
+                                    val barX = desiredX.coerceIn(timeAxisWidth + 2.dp, maxX)
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
                                         shadowElevation = 8.dp,
                                         modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .offset(y = barY)
+                                            .align(Alignment.TopStart)
+                                            .offset(x = barX, y = barY)
                                             .height(36.dp)
                                     ) {
                                         Row(
