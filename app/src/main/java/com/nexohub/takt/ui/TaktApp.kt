@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +96,9 @@ fun TaktApp(
     var showMultiMoreMenu by remember { mutableStateOf(false) }
     var showMultiPriorityDialog by remember { mutableStateOf(false) }
     var showMultiTagsDialog by remember { mutableStateOf(false) }
+    var showMultiLinkParentDialog by remember { mutableStateOf(false) }
+    var showBulkMoveSheet by remember { mutableStateOf(false) }
+    var showBulkPickDateSheet by remember { mutableStateOf(false) }
     var undoDeletedTasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
     val quickFocusRequester = remember { FocusRequester() }
     var sortByPriority by remember { mutableStateOf(false) }
@@ -343,30 +351,121 @@ fun TaktApp(
         ) {
             Scaffold(
                 bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        shownTabs.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = {
-                                    val icon = when (tab) {
-                                        AppTab.TASKS -> Icons.Default.CheckBox
-                                        AppTab.WEEK -> Icons.Default.CalendarMonth
-                                        AppTab.HABITS -> Icons.Default.SelfImprovement
-                                        AppTab.MATRIX -> Icons.Default.GridView
-                                        AppTab.FOCUS -> Icons.Default.Timer
+                    if (selectedIds.isNotEmpty() && currentTab == AppTab.TASKS) {
+                        Surface(
+                            tonalElevation = 10.dp,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { showMultiDateDialog = true }) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = "Date")
+                                }
+                                IconButton(onClick = { showMultiSectionDialog = true }) {
+                                    Icon(Icons.Default.GridView, contentDescription = "Matrix")
+                                }
+                                IconButton(onClick = { showBulkMoveSheet = true }) {
+                                    Icon(Icons.Default.DriveFileMove, contentDescription = "Move to List")
+                                }
+                                IconButton(onClick = {
+                                    val deleted = state.tasks.filter { it.id in selectedIds }
+                                    undoDeletedTasks = deleted
+                                    persist(state.copy(tasks = state.tasks.filterNot { it.id in selectedIds }))
+                                    selectedIds = emptySet()
+                                }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFEF4444))
+                                }
+                                Box {
+                                    IconButton(onClick = { showMultiMoreMenu = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "More")
                                     }
-                                    Icon(icon, contentDescription = tab.labelEn)
-                                },
-                                label = { Text(if (isAr) tab.labelAr else tab.labelEn, fontSize = 10.sp, maxLines = 1) }
+                                    DropdownMenu(expanded = showMultiMoreMenu, onDismissRequest = { showMultiMoreMenu = false }) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Done") },
+                                            onClick = {
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true) else it }))
+                                                selectedIds = emptySet(); showMultiMoreMenu = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.PushPin, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Pin") },
+                                            onClick = {
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(pinned = !it.pinned) else it }))
+                                                selectedIds = emptySet(); showMultiMoreMenu = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Set Priority") },
+                                            onClick = { showMultiMoreMenu = false; showMultiPriorityDialog = true }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Tag, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Tags") },
+                                            onClick = { showMultiMoreMenu = false; showMultiTagsDialog = true }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.AccountTree, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Link Parent Task") },
+                                            onClick = { showMultiMoreMenu = false; showMultiLinkParentDialog = true }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Duplicate") },
+                                            onClick = {
+                                                val copies = state.tasks.filter { it.id in selectedIds }.map {
+                                                    it.copy(id = java.util.UUID.randomUUID().toString(), title = "${it.title} Copied", completed = false)
+                                                }
+                                                persist(state.copy(tasks = state.tasks + copies))
+                                                Toast.makeText(ctx, "Duplicated", Toast.LENGTH_SHORT).show()
+                                                selectedIds = emptySet(); showMultiMoreMenu = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp)) },
+                                            text = { Text("Share") },
+                                            onClick = {
+                                                val body = state.tasks.filter { it.id in selectedIds }.joinToString("\n") { "• ${it.title}" }
+                                                sharePlainText(ctx, "Takt Tasks", body)
+                                                showMultiMoreMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            shownTabs.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = currentTab == tab,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        val icon = when (tab) {
+                                            AppTab.TASKS -> Icons.Default.CheckBox
+                                            AppTab.WEEK -> Icons.Default.CalendarMonth
+                                            AppTab.HABITS -> Icons.Default.SelfImprovement
+                                            AppTab.MATRIX -> Icons.Default.GridView
+                                            AppTab.FOCUS -> Icons.Default.Timer
+                                        }
+                                        Icon(icon, contentDescription = tab.labelEn)
+                                    },
+                                    label = { Text(if (isAr) tab.labelAr else tab.labelEn, fontSize = 10.sp, maxLines = 1) }
+                                )
+                            }
+                            NavigationBarItem(
+                                selected = showMoreSheet,
+                                onClick = { showMoreSheet = true },
+                                icon = { Icon(Icons.Default.MoreHoriz, contentDescription = "More") },
+                                label = { Text(if (isAr) "المزيد" else "More", fontSize = 10.sp) }
                             )
                         }
-                        NavigationBarItem(
-                            selected = showMoreSheet,
-                            onClick = { showMoreSheet = true },
-                            icon = { Icon(Icons.Default.MoreHoriz, contentDescription = "More") },
-                            label = { Text(if (isAr) "المزيد" else "More", fontSize = 10.sp) }
-                        )
                     }
                 }
             ) { innerPadding ->
@@ -374,87 +473,75 @@ fun TaktApp(
                     when (currentTab) {
                         AppTab.TASKS -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                // Clean icon-only Takt top bar (NO text, NO Today's Progress bar!)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                        Icon(Icons.Default.Menu, contentDescription = "Menu")
-                                    }
-                                    // Safe R.drawable.takt_logo (never R.mipmap!)
-                                    Image(
-                                        painter = painterResource(id = R.drawable.takt_logo),
-                                        contentDescription = "Takt",
-                                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = { showSearch = true }) {
-                                        Icon(Icons.Default.Search, contentDescription = "Search")
-                                    }
-                                    Box {
-                                        IconButton(onClick = { showTasksMenu = true }) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "More")
-                                        }
-                                        DropdownMenu(expanded = showTasksMenu, onDismissRequest = { showTasksMenu = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(if (showDetails) (if (isAr) "إخفاء التفاصيل" else "Hide Details") else (if (isAr) "إظهار التفاصيل" else "Show Details")) },
-                                                onClick = { showDetails = !showDetails; showTasksMenu = false }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (showCompleted) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
-                                                onClick = { showCompleted = !showCompleted; showTasksMenu = false }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (sortByPriority) (if (isAr) "إلغاء الترتيب بالأولوية" else "Default Sort") else (if (isAr) "ترتيب حسب الأولوية" else "Sort by Priority")) },
-                                                onClick = { sortByPriority = !sortByPriority; showTasksMenu = false }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (isAr) "مشاركة القائمة" else "Share List") },
-                                                onClick = {
-                                                    val body = filteredTasks.joinToString("\n") { (if (it.completed) "☑ " else "☐ ") + it.title }
-                                                    sharePlainText(ctx, "Takt Tasks", body)
-                                                    showTasksMenu = false
-                                                }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (isAr) "العرض" else "View") },
-                                                onClick = { showViewDialog = true; showTasksMenu = false }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (isAr) "تحديد متعدد" else "Select") },
-                                                onClick = {
-                                                    if (selectedIds.isEmpty() && filteredTasks.isNotEmpty()) {
-                                                        selectedIds = setOf(filteredTasks.first().id)
-                                                    } else selectedIds = emptySet()
-                                                    showTasksMenu = false
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Multi-select action bar
+                                // Clean top bar: swaps completely to "←  N Selected" during Multi-Select (NO Search icon!)
                                 if (selectedIds.isNotEmpty()) {
-                                    Surface(color = TaktPurple.copy(alpha = 0.2f), modifier = Modifier.fillMaxWidth()) {
-                                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("${selectedIds.size} selected", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                            IconButton(onClick = {
-                                                val first = state.tasks.find { it.id in selectedIds }
-                                                if (first != null) moveTargetTask = first
-                                            }) { Icon(Icons.Default.DriveFileMove, null) }
-                                            IconButton(onClick = {
-                                                val copies = state.tasks.filter { it.id in selectedIds }.map {
-                                                    it.copy(id = java.util.UUID.randomUUID().toString(), completed = false)
-                                                }
-                                                persist(state.copy(tasks = state.tasks + copies))
-                                                selectedIds = emptySet()
-                                            }) { Icon(Icons.Default.ContentCopy, null) }
-                                            IconButton(onClick = {
-                                                persist(state.copy(tasks = state.tasks.filterNot { it.id in selectedIds }))
-                                                selectedIds = emptySet()
-                                            }) { Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFEF4444)) }
-                                            IconButton(onClick = { selectedIds = emptySet() }) { Icon(Icons.Default.Close, null) }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { selectedIds = emptySet() }) {
+                                            Icon(Icons.Default.ArrowBack, contentDescription = "Exit selection")
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "${selectedIds.size} Selected",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 19.sp
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                            Icon(Icons.Default.Menu, contentDescription = "Menu")
+                                        }
+                                        Image(
+                                            painter = painterResource(id = R.drawable.takt_logo),
+                                            contentDescription = "Takt",
+                                            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Box {
+                                            IconButton(onClick = { showTasksMenu = true }) {
+                                                Icon(Icons.Default.MoreVert, contentDescription = "More")
+                                            }
+                                            DropdownMenu(expanded = showTasksMenu, onDismissRequest = { showTasksMenu = false }) {
+                                                DropdownMenuItem(
+                                                    text = { Text(if (showDetails) (if (isAr) "إخفاء التفاصيل" else "Hide Details") else (if (isAr) "إظهار التفاصيل" else "Show Details")) },
+                                                    onClick = { showDetails = !showDetails; showTasksMenu = false }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (showCompleted) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
+                                                    onClick = { showCompleted = !showCompleted; showTasksMenu = false }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (sortByPriority) (if (isAr) "إلغاء الترتيب بالأولوية" else "Default Sort") else (if (isAr) "ترتيب حسب الأولوية" else "Sort by Priority")) },
+                                                    onClick = { sortByPriority = !sortByPriority; showTasksMenu = false }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "مشاركة القائمة" else "Share List") },
+                                                    onClick = {
+                                                        val body = filteredTasks.joinToString("\n") { (if (it.completed) "☑ " else "☐ ") + it.title }
+                                                        sharePlainText(ctx, "Takt Tasks", body)
+                                                        showTasksMenu = false
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "العرض" else "View") },
+                                                    onClick = { showViewDialog = true; showTasksMenu = false }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "تحديد متعدد" else "Select") },
+                                                    onClick = {
+                                                        if (selectedIds.isEmpty() && filteredTasks.isNotEmpty()) {
+                                                            selectedIds = setOf(filteredTasks.first().id)
+                                                        } else selectedIds = emptySet()
+                                                        showTasksMenu = false
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -516,20 +603,28 @@ fun TaktApp(
                                             )
                                     ) {
                                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            val inMulti = selectedIds.isNotEmpty()
+                                            val cbShape = if (inMulti) CircleShape else RoundedCornerShape(5.dp)
+                                            val cbFilled = if (inMulti) isSel else t.completed
+                                            val cbBorder = if (cbFilled) TaktPurple else pColor
                                             Box(
                                                 modifier = Modifier
                                                     .size(20.dp)
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(if (t.completed) TaktPurple else Color.Transparent)
-                                                    .border(2.dp, if (t.completed) TaktPurple else pColor, RoundedCornerShape(5.dp))
+                                                    .clip(cbShape)
+                                                    .background(if (cbFilled) TaktPurple else Color.Transparent)
+                                                    .border(2.dp, cbBorder, cbShape)
                                                     .clickable {
-                                                        undoTaskState = t
-                                                        playSoundTone(state.settings.soundTone, gentle = true)
-                                                        persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
+                                                        if (inMulti) {
+                                                            selectedIds = if (isSel) selectedIds - t.id else selectedIds + t.id
+                                                        } else {
+                                                            undoTaskState = t
+                                                            playSoundTone(state.settings.soundTone, gentle = true)
+                                                            persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
+                                                        }
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                if (t.completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                if (cbFilled) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
                                             }
                                             Spacer(Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
@@ -839,15 +934,42 @@ fun TaktApp(
                                             }
                                         }
 
-                                        Surface(tonalElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                OutlinedTextField(
-                                                    value = quickTitle,
-                                                    onValueChange = { quickTitle = it },
-                                                    placeholder = { Text(if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?") },
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth().focusRequester(quickFocusRequester)
-                                                )
+                                        val quickKb = LocalSoftwareKeyboardController.current
+                                        LaunchedEffect(showQuickAddBar) {
+                                            if (showQuickAddBar) {
+                                                delay(80)
+                                                runCatching { quickFocusRequester.requestFocus() }
+                                                quickKb?.show()
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 8.dp,
+                                            modifier = Modifier.fillMaxWidth().imePadding()
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                                    if (quickTitle.isEmpty()) {
+                                                        Text(
+                                                            if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?",
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                                            fontSize = 16.sp
+                                                        )
+                                                    }
+                                                    BasicTextField(
+                                                        value = quickTitle,
+                                                        onValueChange = { quickTitle = it },
+                                                        singleLine = true,
+                                                        textStyle = TextStyle(
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            fontSize = 16.sp,
+                                                            fontWeight = FontWeight.Medium
+                                                        ),
+                                                        cursorBrush = SolidColor(TaktPurpleGlow),
+                                                        modifier = Modifier.fillMaxWidth().focusRequester(quickFocusRequester)
+                                                    )
+                                                }
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                                     // Date chip opens full Date | Duration sheet!
                                                     FilterChip(
@@ -1012,98 +1134,6 @@ fun TaktApp(
                                     contentColor = Color.White,
                                     modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
                                 ) { Icon(Icons.Default.Undo, contentDescription = "Undo") }
-                            }
-
-                            // TickTick-style 5-action bottom bar during Multi-Select mode
-                            if (selectedIds.isNotEmpty()) {
-                                Surface(
-                                    tonalElevation = 10.dp,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceEvenly,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        IconButton(onClick = { showMultiDateDialog = true }) {
-                                            Icon(Icons.Default.CalendarMonth, contentDescription = "Date")
-                                        }
-                                        IconButton(onClick = { showMultiSectionDialog = true }) {
-                                            Icon(Icons.Default.GridView, contentDescription = "Section")
-                                        }
-                                        IconButton(onClick = { val first = state.tasks.find { it.id in selectedIds }; if (first != null) moveTargetTask = first }) {
-                                            Icon(Icons.Default.DriveFileMove, contentDescription = "Move to List")
-                                        }
-                                        IconButton(onClick = {
-                                            val deleted = state.tasks.filter { it.id in selectedIds }
-                                            undoDeletedTasks = deleted
-                                            persist(state.copy(tasks = state.tasks.filterNot { it.id in selectedIds }))
-                                            selectedIds = emptySet()
-                                        }) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFEF4444))
-                                        }
-                                        Box {
-                                            IconButton(onClick = { showMultiMoreMenu = true }) {
-                                                Icon(Icons.Default.MoreHoriz, contentDescription = "More")
-                                            }
-                                            DropdownMenu(expanded = showMultiMoreMenu, onDismissRequest = { showMultiMoreMenu = false }) {
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Done") },
-                                                    onClick = {
-                                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true) else it }))
-                                                        selectedIds = emptySet(); showMultiMoreMenu = false
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.PushPin, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Pin") },
-                                                    onClick = {
-                                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(pinned = !it.pinned) else it }))
-                                                        selectedIds = emptySet(); showMultiMoreMenu = false
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Set Priority") },
-                                                    onClick = { showMultiMoreMenu = false; showMultiPriorityDialog = true }
-                                                )
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.Tag, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Tags") },
-                                                    onClick = { showMultiMoreMenu = false; showMultiTagsDialog = true }
-                                                )
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Duplicate") },
-                                                    onClick = {
-                                                        val copies = state.tasks.filter { it.id in selectedIds }.map {
-                                                            it.copy(id = java.util.UUID.randomUUID().toString(), title = "${it.title} Copied", completed = false)
-                                                        }
-                                                        persist(state.copy(tasks = state.tasks + copies))
-                                                        Toast.makeText(ctx, "Duplicated", Toast.LENGTH_SHORT).show()
-                                                        selectedIds = emptySet(); showMultiMoreMenu = false
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    leadingIcon = { Icon(Icons.Default.Send, null, modifier = Modifier.size(18.dp)) },
-                                                    text = { Text("Share") },
-                                                    onClick = {
-                                                        val body = state.tasks.filter { it.id in selectedIds }.joinToString("\n") { "• ${it.title}" }
-                                                        val sendIntent = Intent().apply {
-                                                            action = Intent.ACTION_SEND
-                                                            putExtra(Intent.EXTRA_TEXT, body)
-                                                            type = "text/plain"
-                                                        }
-                                                        ctx.startActivity(Intent.createChooser(sendIntent, "Share tasks"))
-                                                        showMultiMoreMenu = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
                             }
 
                             if (!showQuickAddBar && selectedIds.isEmpty()) {
@@ -1414,37 +1444,321 @@ fun TaktApp(
             val delta = ((Calendar.MONDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
             TaktDates.offsetFromTodayIso(delta)
         }
+        val anyRecurring = remember(selectedIds, state.tasks) {
+            state.tasks.any { it.id in selectedIds && it.repeatRule != RepeatRule.NONE }
+        }
         AlertDialog(
             onDismissRequest = { showMultiDateDialog = false },
-            title = { Text("Set Date") },
+            title = { Text(if (isAr) "تاريخ سريع" else "Quick Dates") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         listOf(
-                            "Today" to todayIso,
-                            "Tomorrow" to tomorrowIso,
-                            "Next Mon" to nextMonIso,
-                            "Clear" to ""
-                        ).forEach { (lbl, targetIso) ->
+                            Triple("Today", Icons.Default.Today, todayIso),
+                            Triple("Tomorrow", Icons.Default.WbSunny, tomorrowIso),
+                            Triple("Next Mon", Icons.Default.DateRange, nextMonIso)
+                        ).forEach { (lbl, icon, targetIso) ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(dueDateIso = targetIso) else it }))
                                         selectedIds = emptySet()
                                         showMultiDateDialog = false
                                     }
-                                    .padding(10.dp)
+                                    .padding(vertical = 8.dp)
                             ) {
-                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (lbl == "Clear") Color(0xFFEF4444) else TaktPurpleGlow)
+                                Icon(icon, null, tint = TaktPurpleGlow, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Text(lbl, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showMultiDateDialog = false
+                                    showBulkPickDateSheet = true
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.CalendarMonth, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.height(4.dp))
+                            Text("Pick Date", fontSize = 11.sp)
+                        }
+                        if (anyRecurring) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        persist(state.copy(tasks = state.tasks.map { t ->
+                                            if (t.id in selectedIds && t.repeatRule != RepeatRule.NONE) {
+                                                val base = TaktDates.fromIso(t.dueDateIso) ?: TaktDates.todayCalendar()
+                                                base.add(Calendar.DAY_OF_MONTH, 1)
+                                                t.copy(dueDateIso = TaktDates.toIso(base))
+                                            } else t
+                                        }))
+                                        selectedIds = emptySet()
+                                        showMultiDateDialog = false
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.SkipNext, null, tint = TaktPurpleGlow, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Text("Skip Next", fontSize = 11.sp)
+                            }
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(dueDateIso = "", startMinutes = null, isAllDay = true) else it }))
+                                    selectedIds = emptySet()
+                                    showMultiDateDialog = false
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.EventBusy, null, tint = Color(0xFFEF4444), modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.height(4.dp))
+                            Text("Clear", fontSize = 11.sp, color = Color(0xFFEF4444))
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                        AssistChip(
+                            onClick = {
+                                persist(state.copy(tasks = state.tasks.map { t ->
+                                    if (t.id in selectedIds && t.startMinutes != null) {
+                                        t.copy(startMinutes = (t.startMinutes + 60).coerceAtMost(1425))
+                                    } else t
+                                }))
+                                selectedIds = emptySet()
+                                showMultiDateDialog = false
+                            },
+                            label = { Text("+1h", fontSize = 11.sp) }
+                        )
+                        AssistChip(
+                            onClick = {
+                                persist(state.copy(tasks = state.tasks.map { t ->
+                                    if (t.id in selectedIds) {
+                                        val c = TaktDates.fromIso(t.dueDateIso) ?: TaktDates.todayCalendar()
+                                        c.add(Calendar.DAY_OF_MONTH, 1)
+                                        t.copy(dueDateIso = TaktDates.toIso(c))
+                                    } else t
+                                }))
+                                selectedIds = emptySet()
+                                showMultiDateDialog = false
+                            },
+                            label = { Text("+1d", fontSize = 11.sp) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMultiDateDialog = false }) { Text("CLOSE") }
+            }
+        )
+    }
+
+    if (showBulkPickDateSheet) {
+        val sampleTask = remember(selectedIds, state.tasks) {
+            state.tasks.firstOrNull { it.id in selectedIds } ?: TaskItem(title = "", dueDateIso = todayIso)
+        }
+        DateDurationSheet(
+            task = sampleTask,
+            settings = state.settings,
+            is24h = is24HourEffective(ctx, state.settings.timeFormat),
+            onApply = { upd ->
+                persist(state.copy(tasks = state.tasks.map {
+                    if (it.id in selectedIds) it.copy(
+                        dueDateIso = upd.dueDateIso,
+                        endDateIso = upd.endDateIso,
+                        isAllDay = upd.isAllDay,
+                        startMinutes = upd.startMinutes,
+                        durationMinutes = upd.durationMinutes,
+                        reminder = upd.reminder,
+                        repeatRule = upd.repeatRule
+                    ) else it
+                }))
+                selectedIds = emptySet()
+                showBulkPickDateSheet = false
+            },
+            onDismiss = { showBulkPickDateSheet = false }
+        )
+    }
+
+    // --- Link Parent Task Dialog ---
+    if (showMultiLinkParentDialog) {
+        val candidates = remember(state.tasks, selectedIds) {
+            state.tasks.filter { it.id !in selectedIds && !it.completed && !it.wontDo }
+        }
+        AlertDialog(
+            onDismissRequest = { showMultiLinkParentDialog = false },
+            title = { Text(if (isAr) "ربط بمهمة رئيسية" else "Link Parent Task") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    if (candidates.isEmpty()) {
+                        Text(if (isAr) "لا توجد مهام أخرى متاحة للربط" else "No other active tasks available.", fontSize = 13.sp)
+                    } else {
+                        candidates.forEach { pt ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        persist(state.copy(tasks = state.tasks.map {
+                                            if (it.id in selectedIds) it.copy(parentTaskId = pt.id) else it
+                                        }))
+                                        selectedIds = emptySet()
+                                        showMultiLinkParentDialog = false
+                                    }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.AccountTree, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(pt.title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMultiDateDialog = false }) { Text("CLOSE") }
+                TextButton(onClick = { showMultiLinkParentDialog = false }) { Text("CANCEL") }
+            }
+        )
+    }
+
+    // --- Upgraded Multi-Select "Move to" Sheet (Search + Collapsible Folders + Checkmark + Add List) ---
+    if (showBulkMoveSheet) {
+        var moveQuery by remember { mutableStateOf("") }
+        var newListText by remember { mutableStateOf("") }
+        var addingList by remember { mutableStateOf(false) }
+        var expandedFolders by remember { mutableStateOf(state.folders.map { it.name }.toSet()) }
+        val currentListName = remember(selectedIds, state.tasks) {
+            state.tasks.firstOrNull { it.id in selectedIds }?.listName ?: ""
+        }
+        val allListNames = remember(state.lists, state.tasks) {
+            (listOf("Inbox") + state.lists + state.tasks.map { it.listName }).distinct()
+        }
+        val q = moveQuery.trim().lowercase()
+        val matchedLists = remember(allListNames, q) {
+            if (q.isEmpty()) allListNames else allListNames.filter { it.lowercase().contains(q) }
+        }
+        AlertDialog(
+            onDismissRequest = { showBulkMoveSheet = false },
+            title = { Text(if (isAr) "نقل إلى" else "Move to") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 380.dp)) {
+                    OutlinedTextField(
+                        value = moveQuery,
+                        onValueChange = { moveQuery = it },
+                        placeholder = { Text(if (isAr) "بحث..." else "Search") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        val folderNamesWithLists = state.folders.map { it.name }.toSet()
+                        val groupedListNames = state.listMetas.filter { it.folderName.isNotBlank() && it.folderName in folderNamesWithLists }.map { it.name }.toSet()
+                        state.folders.forEach { folder ->
+                            val kids = matchedLists.filter { ln -> state.listMetas.firstOrNull { it.name == ln }?.folderName == folder.name }
+                            if (kids.isNotEmpty()) {
+                                val isExp = folder.name in expandedFolders
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            expandedFolders = if (isExp) expandedFolders - folder.name else expandedFolders + folder.name
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Folder, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(folder.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Icon(if (isExp) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, modifier = Modifier.size(18.dp))
+                                }
+                                if (isExp) {
+                                    kids.forEach { ln ->
+                                        val ic = state.listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(listName = ln) else it }))
+                                                    selectedIds = emptySet()
+                                                    showBulkMoveSheet = false
+                                                }
+                                                .padding(start = 24.dp, top = 7.dp, bottom = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("$ic  $ln", modifier = Modifier.weight(1f))
+                                            if (ln == currentListName) {
+                                                Icon(Icons.Default.Check, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        matchedLists.filter { it !in groupedListNames }.forEach { ln ->
+                            val ic = state.listMetas.firstOrNull { it.name == ln }?.icon ?: if (ln == "Inbox") "📥" else "📋"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(listName = ln) else it }))
+                                        selectedIds = emptySet()
+                                        showBulkMoveSheet = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("$ic  $ln", modifier = Modifier.weight(1f))
+                                if (ln == currentListName) {
+                                    Icon(Icons.Default.Check, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (addingList) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = newListText,
+                                onValueChange = { newListText = it },
+                                placeholder = { Text("List name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                val nm = newListText.trim()
+                                if (nm.isNotEmpty() && nm !in state.lists) {
+                                    persist(state.copy(lists = state.lists + nm))
+                                    newListText = ""
+                                    addingList = false
+                                }
+                            }) { Text("ADD", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
+                        }
+                    } else {
+                        TextButton(onClick = { addingList = true }) {
+                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = TaktPurpleGlow)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "إضافة قائمة" else "Add List", color = TaktPurpleGlow, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBulkMoveSheet = false }) { Text("CLOSE") }
             }
         )
     }

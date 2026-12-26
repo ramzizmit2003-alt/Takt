@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.*
@@ -185,7 +186,7 @@ fun WeekCalendarScreen(
     val hourHeight = hourHeightDp.dp
     val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
     val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
-    val timeAxisWidth = 48.dp
+    val timeAxisWidth = 52.dp
     val timeAxisWidthPx = with(density) { timeAxisWidth.toPx() }
 
     val weekDays = remember(weekOffset, settings.startDayOfWeek) {
@@ -584,10 +585,14 @@ fun WeekCalendarScreen(
                         headerDays.forEach { iso ->
                             val isToday = iso == todayIso
                             val isSel = iso == selectedDayIso
+                            val dayInteraction = remember(iso) { MutableInteractionSource() }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { selectedDayIso = iso; selectedTaskId = null },
+                                    .clickable(
+                                        interactionSource = dayInteraction,
+                                        indication = null
+                                    ) { selectedDayIso = iso; selectedTaskId = null },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
@@ -747,7 +752,7 @@ fun WeekCalendarScreen(
                         }
                     } else {
                         // --- ALL-DAY TASKS STRIP ---
-                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { it.dueDateIso == iso && it.isAllDay } }
+                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { it.dueDateIso == iso && (it.isAllDay || it.startMinutes == null) } }
                         if (allDayAny) {
                             Row(
                                 modifier = Modifier
@@ -757,25 +762,68 @@ fun WeekCalendarScreen(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 visibleDays.forEach { iso ->
-                                    val ad = filteredTasks.filter { it.dueDateIso == iso && it.isAllDay }
+                                    val ad = filteredTasks.filter { it.dueDateIso == iso && (it.isAllDay || it.startMinutes == null) }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        ad.take(2).forEach { t ->
-                                            Text(
-                                                t.title,
-                                                fontSize = 9.sp,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                        ad.take(3).forEach { t ->
+                                            var pillRootOrigin by remember(t.id) { mutableStateOf(Offset.Zero) }
+                                            Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .onGloballyPositioned { coords -> pillRootOrigin = coords.positionInRoot() }
                                                     .clip(RoundedCornerShape(4.dp))
                                                     .background(calPriorityColor(t.priority))
-                                                    .clickable { onEditTask(t) }
+                                                    .pointerInput(t.id) {
+                                                        val touchSlop = viewConfiguration.touchSlop
+                                                        val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                                            val downPos = down.position
+                                                            var movedEarly = false
+                                                            var releasedAsTap = false
+                                                            withTimeoutOrNull(longPressMs) {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    if (!change.pressed) {
+                                                                        if (!change.isConsumed) releasedAsTap = true
+                                                                        break
+                                                                    }
+                                                                    if ((change.position - downPos).getDistance() > touchSlop) {
+                                                                        movedEarly = true
+                                                                        break
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (releasedAsTap && !movedEarly) {
+                                                                onEditTask(t)
+                                                            } else if (!movedEarly && !releasedAsTap) {
+                                                                arrangeDraggingTask = t
+                                                                reopenArrangeAfterDrop = false
+                                                                updateArrangeDragTarget(pillRootOrigin + downPos)
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                    change.consume()
+                                                                    updateArrangeDragTarget(pillRootOrigin + change.position)
+                                                                    if (!change.pressed) break
+                                                                }
+                                                                finishArrangeDrag()
+                                                            }
+                                                        }
+                                                    }
                                                     .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            )
+                                            ) {
+                                                Text(
+                                                    t.title,
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                        if (ad.size > 2) {
-                                            Text("+${ad.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
+                                        if (ad.size > 3) {
+                                            Text("+${ad.size - 3}", fontSize = 8.sp, color = TaktPurpleGlow)
                                         }
                                     }
                                 }
@@ -836,8 +884,10 @@ fun WeekCalendarScreen(
                                     ) {
                                         Text(
                                             lbl,
-                                            modifier = Modifier.width(timeAxisWidth).padding(end = 5.dp),
-                                            fontSize = 10.sp,
+                                            modifier = Modifier.width(timeAxisWidth).padding(end = 4.dp),
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             textAlign = TextAlign.End,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -859,7 +909,9 @@ fun WeekCalendarScreen(
                                     val yDp = (hourHeight * (mins / 60f) - 8.dp).coerceAtLeast(0.dp)
                                     Text(
                                         formatCompactTime(mins, is24h),
-                                        fontSize = 9.5.sp,
+                                        fontSize = 8.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                         textAlign = TextAlign.Center,
@@ -1227,29 +1279,58 @@ fun WeekCalendarScreen(
                                     if (selectedTaskId == null) null else filteredTasks.firstOrNull { it.id == selectedTaskId }
                                 }
                                 if (selTask != null && activeEditTaskId == null) {
-                                    val barY = (hourHeight * ((selTask.startMinutes ?: 0) / 60f) - 46.dp).coerceAtLeast(4.dp)
+                                    val taskStartMin = (selTask.startMinutes ?: 0).coerceIn(0, 1425)
+                                    val taskDurMin = selTask.durationMinutes.coerceIn(15, 720)
+                                    val taskTopDp = hourHeight * (taskStartMin / 60f)
+                                    val taskHeightDp = (hourHeight * (taskDurMin / 60f)).coerceAtLeast(24.dp)
+                                    val barY = if (taskTopDp < 60.dp) {
+                                        taskTopDp + taskHeightDp + 14.dp
+                                    } else {
+                                        taskTopDp - 54.dp
+                                    }
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
                                         shadowElevation = 8.dp,
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
                                             .offset(y = barY)
+                                            .height(36.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            TextButton(onClick = { onUpdateTask(selTask.copy(completed = !selTask.completed)); selectedTaskId = null }) {
-                                                Text(if (selTask.completed) "Undo" else "Done", color = TaktPurpleGlow, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                            }
-                                            TextButton(onClick = { onDuplicateTask(selTask); selectedTaskId = null }) {
-                                                Text("Duplicate", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
-                                            }
-                                            TextButton(onClick = { handleDeleteRequest(selTask) }) {
-                                                Text("Delete", color = Color(0xFFEF4444), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                            }
+                                            Text(
+                                                if (selTask.completed) "Undo" else "Done",
+                                                color = TaktPurpleGlow,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .noRippleClickable { onUpdateTask(selTask.copy(completed = !selTask.completed)); selectedTaskId = null }
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                            )
+                                            Text(
+                                                "Duplicate",
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .noRippleClickable { onDuplicateTask(selTask); selectedTaskId = null }
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                            )
+                                            Text(
+                                                "Delete",
+                                                color = Color(0xFFEF4444),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .noRippleClickable { handleDeleteRequest(selTask) }
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -1348,7 +1429,7 @@ fun WeekCalendarScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.35f))
-                    .clickable {
+                    .noRippleClickable {
                         keyboardController?.hide()
                         quickAddDraft = null
                     }
@@ -1512,7 +1593,7 @@ fun WeekCalendarScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.4f))
-                        .clickable { showArrangeDrawer = false }
+                        .noRippleClickable { showArrangeDrawer = false }
                 )
             }
             Surface(

@@ -5,6 +5,11 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import com.nexohub.takt.data.Quadrant
 import com.nexohub.takt.data.SoundTone
@@ -69,4 +74,13 @@ fun quadrantColor(quadrant: Quadrant): Color = when (quadrant) {
 
 fun parseHexColor(hex: String, fallback: Color = Color(0xFF7C3AED)): Color {
     return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
+}
+
+fun Modifier.noRippleClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    clickable(
+        enabled = enabled,
+        indication = null,
+        interactionSource = remember { MutableInteractionSource() },
+        onClick = onClick
+    )
 }
