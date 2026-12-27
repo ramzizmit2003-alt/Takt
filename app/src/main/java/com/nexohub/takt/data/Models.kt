@@ -463,10 +463,92 @@ object TaktDates {
 
     fun dayNumber(iso: String): Int = fromIso(iso)?.get(Calendar.DAY_OF_MONTH) ?: 0
 
+    fun taskOccursOnDate(task: TaskItem, dateIso: String): Boolean {
+        if (task.dueDateIso.isBlank() || dateIso.isBlank()) return false
+        if (dateIso in task.excludedDates) return false
+        if (dateIso == task.dueDateIso) return true
+        if (task.repeatRule == RepeatRule.NONE) return false
+        if (dateIso < task.dueDateIso) return false
+        if (task.repeatEndIso.isNotBlank() && dateIso > task.repeatEndIso) return false
+        val startCal = fromIso(task.dueDateIso) ?: return false
+        val targetCal = fromIso(dateIso) ?: return false
+        val diffDays = kotlin.math.round((targetCal.timeInMillis - startCal.timeInMillis) / 86_400_000.0).toInt()
+        if (diffDays < 0) return false
+        val matchesRule: (Calendar) -> Boolean = { cal ->
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            val dDays = kotlin.math.round((cal.timeInMillis - startCal.timeInMillis) / 86_400_000.0).toInt()
+            val weekend = dow == Calendar.FRIDAY || dow == Calendar.SATURDAY
+            if (task.skipWeekends && weekend) {
+                false
+            } else {
+                when (task.repeatRule) {
+                    RepeatRule.DAILY -> true
+                    RepeatRule.WEEKDAYS -> !weekend
+                    RepeatRule.WEEKLY -> startCal.get(Calendar.DAY_OF_WEEK) == dow
+                    RepeatRule.MONTHLY -> startCal.get(Calendar.DAY_OF_MONTH) == cal.get(Calendar.DAY_OF_MONTH)
+                    RepeatRule.YEARLY -> startCal.get(Calendar.MONTH) == cal.get(Calendar.MONTH) &&
+                        startCal.get(Calendar.DAY_OF_MONTH) == cal.get(Calendar.DAY_OF_MONTH)
+                    RepeatRule.CUSTOM -> {
+                        val interval = task.repeatInterval.coerceAtLeast(1)
+                        when (task.repeatUnit) {
+                            "DAY" -> dDays % interval == 0
+                            "WEEK" -> {
+                                val weeksDiff = dDays / 7
+                                val dayMatch = if (task.repeatDays.isEmpty()) {
+                                    startCal.get(Calendar.DAY_OF_WEEK) == dow
+                                } else {
+                                    dow in task.repeatDays
+                                }
+                                weeksDiff % interval == 0 && dayMatch
+                            }
+                            "MONTH" -> {
+                                val mDiff = (cal.get(Calendar.YEAR) - startCal.get(Calendar.YEAR)) * 12 +
+                                    (cal.get(Calendar.MONTH) - startCal.get(Calendar.MONTH))
+                                val dMatch = if (task.repeatMonthDays.isEmpty()) {
+                                    if (task.repeatMonthMode == "WORKDAY") {
+                                        !weekend && cal.get(Calendar.DAY_OF_MONTH) == startCal.get(Calendar.DAY_OF_MONTH).coerceAtMost(cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                                    } else {
+                                        startCal.get(Calendar.DAY_OF_MONTH) == cal.get(Calendar.DAY_OF_MONTH)
+                                    }
+                                } else {
+                                    cal.get(Calendar.DAY_OF_MONTH) in task.repeatMonthDays
+                                }
+                                mDiff >= 0 && mDiff % interval == 0 && dMatch
+                            }
+                            "YEAR" -> {
+                                val yDiff = cal.get(Calendar.YEAR) - startCal.get(Calendar.YEAR)
+                                yDiff >= 0 && yDiff % interval == 0 &&
+                                    startCal.get(Calendar.MONTH) == cal.get(Calendar.MONTH) &&
+                                    startCal.get(Calendar.DAY_OF_MONTH) == cal.get(Calendar.DAY_OF_MONTH)
+                            }
+                            else -> dDays % interval == 0
+                        }
+                    }
+                    RepeatRule.NONE -> false
+                }
+            }
+        }
+        if (!matchesRule(targetCal)) return false
+        // Enforce repeatEndCount if configured (bounded scan up to 400 days to stay fast)
+        if (task.repeatEndCount > 0 && diffDays > 0) {
+            var count = 1 // origin dateIso counts as #1
+            val probe = fromIso(task.dueDateIso) ?: return true
+            val limit = diffDays.coerceAtMost(400)
+            for (step in 1..limit) {
+                probe.add(Calendar.DAY_OF_YEAR, 1)
+                if (matchesRule(probe)) {
+                    count++
+                    if (count > task.repeatEndCount) return false
+                }
+            }
+        }
+        return true
+    }
+
     fun daysUntil(iso: String): Int? {
         val target = fromIso(iso) ?: return null
         val diffMs = target.timeInMillis - todayCalendar().timeInMillis
-        return (diffMs / 86_400_000L).toInt()
+        return kotlin.math.round(diffMs / 86_400_000.0).toInt()
     }
 
     fun formatMinutes(totalMinutes: Int, is24Hour: Boolean): String {

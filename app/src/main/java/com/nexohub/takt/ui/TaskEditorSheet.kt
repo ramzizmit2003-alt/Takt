@@ -268,9 +268,10 @@ fun TaskEditorSheet(
                         append(TaktDates.friendlyDateLabel(task.dueDateIso, isAr, settings.countdownMode))
                         if (!task.isAllDay && task.startMinutes != null) {
                             append(", ")
-                            append(TaktDates.formatMinutes(task.startMinutes!!, is24h))
+                            val sm = task.startMinutes ?: 0
+                            append(TaktDates.formatMinutes(sm, is24h))
                             append(" - ")
-                            append(TaktDates.formatMinutes(task.startMinutes!! + task.durationMinutes, is24h))
+                            append(TaktDates.formatMinutes(sm + task.durationMinutes, is24h))
                         }
                     }
                     Text(

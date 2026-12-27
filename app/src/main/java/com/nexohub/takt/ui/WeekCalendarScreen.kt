@@ -830,7 +830,7 @@ fun WeekCalendarScreen(
                         }
                     } else {
                         // --- ALL-DAY TASKS STRIP ---
-                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) } }
+                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) } }
                         if (allDayAny) {
                             Row(
                                 modifier = Modifier
@@ -842,7 +842,7 @@ fun WeekCalendarScreen(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 visibleDays.forEach { iso ->
-                                    val ad = filteredTasks.filter { taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) }
+                                    val ad = filteredTasks.filter { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         ad.take(3).forEach { t ->
                                             var pillRootOrigin by remember(t.id) { mutableStateOf(Offset.Zero) }
@@ -1205,7 +1205,7 @@ fun WeekCalendarScreen(
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
                                         val timed = filteredTasks.filter {
-                                            taskOccursOnDate(it, iso) && !it.isAllDay && it.startMinutes != null
+                                            TaktDates.taskOccursOnDate(it, iso) && !it.isAllDay && it.startMinutes != null
                                         }
                                         val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
@@ -1296,6 +1296,7 @@ fun WeekCalendarScreen(
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                             var cumDx = 0f
                                                                             var cumDy = 0f
+                                                                            var lastEdgeFlipMs = 0L
                                                                             while (true) {
                                                                                 val event = awaitPointerEvent()
                                                                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -1308,8 +1309,22 @@ fun WeekCalendarScreen(
                                                                                 val snapped = (newMinRaw / 15f).roundToInt() * 15
                                                                                 editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
                                                                                 val colDelta = (cumDx / colWidthPx).roundToInt()
-                                                                                val newColIdx = (colIdx + colDelta).coerceIn(0, visibleDays.lastIndex)
-                                                                                editDraftDateIso = visibleDays[newColIdx]
+                                                                                val rawIdx = colIdx + colDelta
+                                                                                val nowMs = System.currentTimeMillis()
+                                                                                if (viewMode == "WEEK" && rawIdx > visibleDays.lastIndex && (nowMs - lastEdgeFlipMs) >= 650L) {
+                                                                                    lastEdgeFlipMs = nowMs
+                                                                                    weekOffset++
+                                                                                    val nextDays = runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrDefault(visibleDays)
+                                                                                    editDraftDateIso = nextDays.firstOrNull() ?: visibleDays.last()
+                                                                                } else if (viewMode == "WEEK" && rawIdx < 0 && (nowMs - lastEdgeFlipMs) >= 650L) {
+                                                                                    lastEdgeFlipMs = nowMs
+                                                                                    weekOffset--
+                                                                                    val prevDays = runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrDefault(visibleDays)
+                                                                                    editDraftDateIso = prevDays.lastOrNull() ?: visibleDays.first()
+                                                                                } else {
+                                                                                    val newColIdx = rawIdx.coerceIn(0, visibleDays.lastIndex)
+                                                                                    editDraftDateIso = visibleDays[newColIdx]
+                                                                                }
                                                                                 if (!change.pressed) break
                                                                             }
                                                                             moved = editDraftDateIso != iso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
@@ -2300,62 +2315,4 @@ private fun assignCalendarOverlapLanes(tasks: List<TaskItem>): Map<String, Calen
     }
     flushCluster()
     return result
-}
-
-
-private fun taskOccursOnDate(task: TaskItem, dateIso: String): Boolean {
-    if (task.dueDateIso.isBlank() || dateIso.isBlank()) return false
-    if (dateIso in task.excludedDates) return false
-    if (dateIso == task.dueDateIso) return true
-    if (task.repeatRule == RepeatRule.NONE) return false
-    if (dateIso < task.dueDateIso) return false
-    if (task.repeatEndIso.isNotBlank() && dateIso > task.repeatEndIso) return false
-    val startCal = TaktDates.fromIso(task.dueDateIso) ?: return false
-    val targetCal = TaktDates.fromIso(dateIso) ?: return false
-    val targetDow = targetCal.get(java.util.Calendar.DAY_OF_WEEK)
-    if (task.skipWeekends && (targetDow == java.util.Calendar.FRIDAY || targetDow == java.util.Calendar.SATURDAY)) {
-        return false
-    }
-    val diffDays = ((targetCal.timeInMillis - startCal.timeInMillis) / 86_400_000L).toInt()
-    return when (task.repeatRule) {
-        RepeatRule.DAILY -> true
-        RepeatRule.WEEKDAYS -> targetDow != java.util.Calendar.FRIDAY && targetDow != java.util.Calendar.SATURDAY
-        RepeatRule.WEEKLY -> startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetDow
-        RepeatRule.MONTHLY -> startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
-        RepeatRule.YEARLY -> startCal.get(java.util.Calendar.MONTH) == targetCal.get(java.util.Calendar.MONTH) &&
-            startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
-        RepeatRule.CUSTOM -> {
-            val interval = task.repeatInterval.coerceAtLeast(1)
-            when (task.repeatUnit) {
-                "DAY" -> diffDays % interval == 0
-                "WEEK" -> {
-                    val weeksDiff = diffDays / 7
-                    val dayMatch = if (task.repeatDays.isEmpty()) {
-                        startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetDow
-                    } else {
-                        targetDow in task.repeatDays || ((targetDow - 1) in task.repeatDays)
-                    }
-                    weeksDiff % interval == 0 && dayMatch
-                }
-                "MONTH" -> {
-                    val mDiff = (targetCal.get(java.util.Calendar.YEAR) - startCal.get(java.util.Calendar.YEAR)) * 12 +
-                        (targetCal.get(java.util.Calendar.MONTH) - startCal.get(java.util.Calendar.MONTH))
-                    val dMatch = if (task.repeatMonthDays.isEmpty()) {
-                        startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
-                    } else {
-                        targetCal.get(java.util.Calendar.DAY_OF_MONTH) in task.repeatMonthDays
-                    }
-                    mDiff >= 0 && mDiff % interval == 0 && dMatch
-                }
-                "YEAR" -> {
-                    val yDiff = targetCal.get(java.util.Calendar.YEAR) - startCal.get(java.util.Calendar.YEAR)
-                    yDiff >= 0 && yDiff % interval == 0 &&
-                        startCal.get(java.util.Calendar.MONTH) == targetCal.get(java.util.Calendar.MONTH) &&
-                        startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
-                }
-                else -> diffDays % interval == 0
-            }
-        }
-        RepeatRule.NONE -> false
-    }
 }

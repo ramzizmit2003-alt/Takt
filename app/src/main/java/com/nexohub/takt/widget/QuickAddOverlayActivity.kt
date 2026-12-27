@@ -227,7 +227,7 @@ class QuickAddOverlayActivity : ComponentActivity() {
                                     else -> TaktDates.dayNumber(selectedDate).toString() + " " + TaktDates.shortDayName(selectedDate)
                                 }
                                 val dateLabel = if (selectedStartMin != null) {
-                                    "$dateShort, ${TaktDates.formatMinutes(selectedStartMin!!, is24h)}"
+                                    "$dateShort, ${TaktDates.formatMinutes(selectedStartMin ?: 0, is24h)}"
                                 } else dateShort
 
                                 Row(

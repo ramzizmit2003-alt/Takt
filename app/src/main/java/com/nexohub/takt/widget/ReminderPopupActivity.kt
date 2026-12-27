@@ -57,7 +57,7 @@ class ReminderPopupActivity : ComponentActivity() {
 
         val title = task?.title ?: fallbackTitle
         val listName = task?.listName ?: "Inbox"
-        val dateStr = if (!task?.dueDateIso.isNullOrBlank()) TaktDates.friendlyDateLabel(task!!.dueDateIso, isAr) else ""
+        val dateStr = task?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
         val timeRangeStr = task?.startMinutes?.let { sm ->
             val endM = (sm + task.durationMinutes) % 1440
             "${TaktDates.formatMinutes(sm, is24h)} - ${TaktDates.formatMinutes(endM, is24h)}"

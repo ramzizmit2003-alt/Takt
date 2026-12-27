@@ -388,34 +388,21 @@ object TaskReminderScheduler {
         if (task.repeatRule == RepeatRule.NONE || task.reminder == ReminderOption.NONE) return
         if (task.dueDateIso.isBlank()) return
         runCatching {
-            val baseCal = TaktDates.fromIso(task.dueDateIso) ?: return
-            when (task.repeatRule) {
-                RepeatRule.DAILY -> baseCal.add(Calendar.DAY_OF_YEAR, 1)
-                RepeatRule.WEEKDAYS -> {
-                    baseCal.add(Calendar.DAY_OF_YEAR, 1)
-                    while (baseCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY ||
-                        baseCal.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY
-                    ) {
-                        baseCal.add(Calendar.DAY_OF_YEAR, 1)
-                    }
-                }
-                RepeatRule.WEEKLY -> baseCal.add(Calendar.WEEK_OF_YEAR, 1)
-                RepeatRule.MONTHLY -> baseCal.add(Calendar.MONTH, 1)
-                RepeatRule.YEARLY -> baseCal.add(Calendar.YEAR, 1)
-                RepeatRule.CUSTOM -> {
-                    val step = task.repeatInterval.coerceAtLeast(1)
-                    when (task.repeatUnit) {
-                        "DAY" -> baseCal.add(Calendar.DAY_OF_YEAR, step)
-                        "WEEK" -> baseCal.add(Calendar.WEEK_OF_YEAR, step)
-                        "MONTH" -> baseCal.add(Calendar.MONTH, step)
-                        "YEAR" -> baseCal.add(Calendar.YEAR, step)
-                        else -> baseCal.add(Calendar.DAY_OF_YEAR, step)
-                    }
-                }
-                else -> return
+            val probe = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
             }
-            val nextIso = TaktDates.toIso(baseCal)
-            scheduleForTask(context, task.copy(dueDateIso = nextIso))
+            for (step in 1..366) {
+                val candidateIso = TaktDates.toIso(probe)
+                if (TaktDates.taskOccursOnDate(task, candidateIso)) {
+                    scheduleForTask(context, task.copy(dueDateIso = candidateIso))
+                    return
+                }
+                probe.add(Calendar.DAY_OF_YEAR, 1)
+            }
         }
     }
 
