@@ -94,6 +94,8 @@ class TaktRepository(private val context: Context) {
             o.put("repeatDays", JSONArray(t.repeatDays))
             o.put("repeatEndIso", t.repeatEndIso)
             o.put("repeatEndCount", t.repeatEndCount)
+            o.put("excludedDates", JSONArray(t.excludedDates))
+            o.put("completedDates", JSONArray(t.completedDates))
             o.put("tags", JSONArray(t.tags))
             o.put("focusedMinutes", t.focusedMinutes)
             if (t.parentTaskId != null) o.put("parentTaskId", t.parentTaskId)
@@ -320,6 +322,8 @@ class TaktRepository(private val context: Context) {
                     repeatDays = readIntList(o.optJSONArray("repeatDays")),
                     repeatEndIso = o.optString("repeatEndIso", ""),
                     repeatEndCount = o.optInt("repeatEndCount", 0),
+                    excludedDates = readStringList(o.optJSONArray("excludedDates")),
+                    completedDates = readStringList(o.optJSONArray("completedDates")),
                     tags = readStringList(o.optJSONArray("tags")),
                     subtasks = subs,
                     focusedMinutes = o.optInt("focusedMinutes", 0),

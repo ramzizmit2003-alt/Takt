@@ -128,6 +128,8 @@ data class TaskItem(
     val skipWeekends: Boolean = false,
     val repeatEndIso: String = "",
     val repeatEndCount: Int = 0,
+    val excludedDates: List<String> = emptyList(),
+    val completedDates: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val subtasks: List<SubtaskItem> = emptyList(),
     val focusedMinutes: Int = 0,

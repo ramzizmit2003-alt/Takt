@@ -100,6 +100,7 @@ private fun smartMonthYearLabel(weekOffset: Int, monthOffset: Int, viewMode: Str
 
 private data class PendingTimeEdit(
     val task: TaskItem,
+    val originDateIso: String,
     val newDateIso: String,
     val newStartMin: Int,
     val newDurationMin: Int
@@ -122,6 +123,7 @@ fun WeekCalendarScreen(
     onDeleteTask: (TaskItem) -> Unit,
     onDuplicateTask: (TaskItem) -> Unit,
     onEditTask: (TaskItem) -> Unit,
+    onAddStandaloneTask: ((TaskItem) -> Unit)? = null,
     lists: List<String> = emptyList(),
     listMetas: List<ListMeta> = emptyList(),
     folders: List<FolderMeta> = emptyList()
@@ -351,7 +353,7 @@ fun WeekCalendarScreen(
         val safeStart = startMin.coerceIn(0, 1425)
         val safeDur = durMin.coerceIn(15, 1440)
         if (t.repeatRule != RepeatRule.NONE && (dateIso != t.dueDateIso || safeStart != t.startMinutes || safeDur != t.durationMinutes)) {
-            pendingRecurringEdit = PendingTimeEdit(t, dateIso, safeStart, safeDur)
+            pendingRecurringEdit = PendingTimeEdit(t, selectedTaskDateIso ?: activeEditOriginIso ?: t.dueDateIso, dateIso, safeStart, safeDur)
         } else {
             onUpdateTask(t.copy(dueDateIso = dateIso, isAllDay = false, startMinutes = safeStart, durationMinutes = safeDur))
         }
@@ -1239,7 +1241,7 @@ fun WeekCalendarScreen(
                                                             .background(
                                                                 calPriorityColor(t.priority).copy(
                                                                     alpha = when {
-                                                                        t.completed -> 0.4f
+                                                                        (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) -> 0.4f
                                                                         isEditing || isSelected -> 1f
                                                                         iso < todayIso -> 0.56f
                                                                         else -> 0.92f
@@ -1336,7 +1338,7 @@ fun WeekCalendarScreen(
                                                                 maxLines = if (allowWrap) 2 else 1,
                                                                 softWrap = allowWrap,
                                                                 overflow = TextOverflow.Ellipsis,
-                                                                textDecoration = if (t.completed) TextDecoration.LineThrough else null
+                                                                textDecoration = if (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) TextDecoration.LineThrough else null
                                                             )
                                                             if (dur >= 45 && segW >= 54.dp) {
                                                                 Text(
@@ -1501,13 +1503,27 @@ fun WeekCalendarScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                if (selTask.completed) "Undo" else "Done",
+                                                if (if (selTask.repeatRule == RepeatRule.NONE) selTask.completed else (selectedTaskDateIso ?: selTask.dueDateIso) in selTask.completedDates) "Undo" else "Done",
                                                 color = TaktPurpleGlow,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .noRippleClickable { onUpdateTask(selTask.copy(completed = !selTask.completed)); selectedTaskId = null }
+                                                    .noRippleClickable {
+                                                        val occIso = selectedTaskDateIso ?: selTask.dueDateIso
+                                                        if (selTask.repeatRule == RepeatRule.NONE) {
+                                                            onUpdateTask(selTask.copy(completed = !selTask.completed))
+                                                        } else {
+                                                            val nextDone = if (occIso in selTask.completedDates) {
+                                                                selTask.completedDates - occIso
+                                                            } else {
+                                                                selTask.completedDates + occIso
+                                                            }
+                                                            onUpdateTask(selTask.copy(completedDates = nextDone))
+                                                        }
+                                                        selectedTaskId = null
+                                                        selectedTaskDateIso = null
+                                                    }
                                                     .padding(horizontal = 6.dp, vertical = 6.dp)
                                             )
                                             Text(
@@ -1938,14 +1954,33 @@ fun WeekCalendarScreen(
                     ).forEach { opt ->
                         TextButton(
                             onClick = {
-                                onUpdateTask(
-                                    pe.task.copy(
+                                if (opt == "Only This Recurrence") {
+                                    // Exclude the original occurrence date from the series
+                                    val excl = (pe.task.excludedDates + pe.originDateIso).distinct()
+                                    onUpdateTask(pe.task.copy(excludedDates = excl))
+                                    // Create a standalone one-time override task at the new day/time
+                                    val standalone = pe.task.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
                                         dueDateIso = pe.newDateIso,
                                         isAllDay = false,
                                         startMinutes = pe.newStartMin,
-                                        durationMinutes = pe.newDurationMin
+                                        durationMinutes = pe.newDurationMin,
+                                        repeatRule = RepeatRule.NONE,
+                                        excludedDates = emptyList(),
+                                        completedDates = emptyList()
                                     )
-                                )
+                                    if (onAddStandaloneTask != null) onAddStandaloneTask(standalone)
+                                    else onDuplicateTask(standalone)
+                                } else {
+                                    // Update time/duration across the series without shifting start anchor accidentally
+                                    onUpdateTask(
+                                        pe.task.copy(
+                                            isAllDay = false,
+                                            startMinutes = pe.newStartMin,
+                                            durationMinutes = pe.newDurationMin
+                                        )
+                                    )
+                                }
                                 pendingRecurringEdit = null
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1976,10 +2011,14 @@ fun WeekCalendarScreen(
                         TextButton(
                             onClick = {
                                 if (opt == "Only This Recurrence") {
-                                    onUpdateTask(t.copy(repeatRule = RepeatRule.NONE))
-                                    onDeleteTask(t)
+                                    val occIso = selectedTaskDateIso ?: t.dueDateIso
+                                    onUpdateTask(t.copy(excludedDates = (t.excludedDates + occIso).distinct()))
+                                    selectedTaskId = null
+                                    selectedTaskDateIso = null
                                 } else {
                                     onDeleteTask(t)
+                                    selectedTaskId = null
+                                    selectedTaskDateIso = null
                                 }
                                 recurringDeleteTask = null
                             },
@@ -2266,22 +2305,57 @@ private fun assignCalendarOverlapLanes(tasks: List<TaskItem>): Map<String, Calen
 
 private fun taskOccursOnDate(task: TaskItem, dateIso: String): Boolean {
     if (task.dueDateIso.isBlank() || dateIso.isBlank()) return false
+    if (dateIso in task.excludedDates) return false
     if (dateIso == task.dueDateIso) return true
     if (task.repeatRule == RepeatRule.NONE) return false
     if (dateIso < task.dueDateIso) return false
+    if (task.repeatEndIso.isNotBlank() && dateIso > task.repeatEndIso) return false
     val startCal = TaktDates.fromIso(task.dueDateIso) ?: return false
     val targetCal = TaktDates.fromIso(dateIso) ?: return false
+    val targetDow = targetCal.get(java.util.Calendar.DAY_OF_WEEK)
+    if (task.skipWeekends && (targetDow == java.util.Calendar.FRIDAY || targetDow == java.util.Calendar.SATURDAY)) {
+        return false
+    }
+    val diffDays = ((targetCal.timeInMillis - startCal.timeInMillis) / 86_400_000L).toInt()
     return when (task.repeatRule) {
         RepeatRule.DAILY -> true
-        RepeatRule.WEEKDAYS -> {
-            val dow = targetCal.get(java.util.Calendar.DAY_OF_WEEK)
-            dow != java.util.Calendar.FRIDAY && dow != java.util.Calendar.SATURDAY
-        }
-        RepeatRule.WEEKLY -> startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetCal.get(java.util.Calendar.DAY_OF_WEEK)
+        RepeatRule.WEEKDAYS -> targetDow != java.util.Calendar.FRIDAY && targetDow != java.util.Calendar.SATURDAY
+        RepeatRule.WEEKLY -> startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetDow
         RepeatRule.MONTHLY -> startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
         RepeatRule.YEARLY -> startCal.get(java.util.Calendar.MONTH) == targetCal.get(java.util.Calendar.MONTH) &&
             startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
-        RepeatRule.CUSTOM -> true
+        RepeatRule.CUSTOM -> {
+            val interval = task.repeatInterval.coerceAtLeast(1)
+            when (task.repeatUnit) {
+                "DAY" -> diffDays % interval == 0
+                "WEEK" -> {
+                    val weeksDiff = diffDays / 7
+                    val dayMatch = if (task.repeatDays.isEmpty()) {
+                        startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetDow
+                    } else {
+                        targetDow in task.repeatDays || ((targetDow - 1) in task.repeatDays)
+                    }
+                    weeksDiff % interval == 0 && dayMatch
+                }
+                "MONTH" -> {
+                    val mDiff = (targetCal.get(java.util.Calendar.YEAR) - startCal.get(java.util.Calendar.YEAR)) * 12 +
+                        (targetCal.get(java.util.Calendar.MONTH) - startCal.get(java.util.Calendar.MONTH))
+                    val dMatch = if (task.repeatMonthDays.isEmpty()) {
+                        startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
+                    } else {
+                        targetCal.get(java.util.Calendar.DAY_OF_MONTH) in task.repeatMonthDays
+                    }
+                    mDiff >= 0 && mDiff % interval == 0 && dMatch
+                }
+                "YEAR" -> {
+                    val yDiff = targetCal.get(java.util.Calendar.YEAR) - startCal.get(java.util.Calendar.YEAR)
+                    yDiff >= 0 && yDiff % interval == 0 &&
+                        startCal.get(java.util.Calendar.MONTH) == targetCal.get(java.util.Calendar.MONTH) &&
+                        startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
+                }
+                else -> diffDays % interval == 0
+            }
+        }
         RepeatRule.NONE -> false
     }
 }

@@ -402,6 +402,16 @@ object TaskReminderScheduler {
                 RepeatRule.WEEKLY -> baseCal.add(Calendar.WEEK_OF_YEAR, 1)
                 RepeatRule.MONTHLY -> baseCal.add(Calendar.MONTH, 1)
                 RepeatRule.YEARLY -> baseCal.add(Calendar.YEAR, 1)
+                RepeatRule.CUSTOM -> {
+                    val step = task.repeatInterval.coerceAtLeast(1)
+                    when (task.repeatUnit) {
+                        "DAY" -> baseCal.add(Calendar.DAY_OF_YEAR, step)
+                        "WEEK" -> baseCal.add(Calendar.WEEK_OF_YEAR, step)
+                        "MONTH" -> baseCal.add(Calendar.MONTH, step)
+                        "YEAR" -> baseCal.add(Calendar.YEAR, step)
+                        else -> baseCal.add(Calendar.DAY_OF_YEAR, step)
+                    }
+                }
                 else -> return
             }
             val nextIso = TaktDates.toIso(baseCal)
