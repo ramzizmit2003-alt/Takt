@@ -171,10 +171,14 @@ fun TaktApp(
 
     fun persist(next: TaktState) {
         val prevTasks = state.tasks
+        val prevHabits = state.habits
         state = next
         repo.saveState(next)
         if (next.tasks !== prevTasks) {
             TaskReminderScheduler.syncTasks(ctx, prevTasks, next.tasks)
+        }
+        if (next.habits !== prevHabits) {
+            TaskReminderScheduler.syncHabits(ctx, prevHabits, next.habits)
         }
         onStateSaved()
     }

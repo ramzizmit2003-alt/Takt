@@ -1201,8 +1201,7 @@ fun WeekCalendarScreen(
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
                                         val timed = filteredTasks.filter {
-                                            val effDate = if (activeEditTaskId == it.id) editDraftDateIso else it.dueDateIso
-                                            effDate == iso && !it.isAllDay && it.startMinutes != null
+                                            it.dueDateIso == iso && !it.isAllDay && it.startMinutes != null
                                         }
                                         val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
@@ -1217,7 +1216,11 @@ fun WeekCalendarScreen(
                                                 val hDp = (endDp - topDp - 2.5.dp).coerceAtLeast(20.dp)
                                                 val laneInfo = laneMap[t.id] ?: CalendarLaneInfo(0, 1)
                                                 val segW = totalColW / laneInfo.laneCount.toFloat()
-                                                val xOff = segW * laneInfo.lane.toFloat()
+                                                val dragColShift = if (isEditing) {
+                                                    val targetIdx = visibleDays.indexOf(editDraftDateIso)
+                                                    if (targetIdx >= 0) targetIdx - colIdx else 0
+                                                } else 0
+                                                val xOff = segW * laneInfo.lane.toFloat() + totalColW * dragColShift.toFloat()
 
                                                 Box(
                                                     modifier = Modifier
