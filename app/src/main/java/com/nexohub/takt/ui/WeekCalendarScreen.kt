@@ -826,7 +826,7 @@ fun WeekCalendarScreen(
                         }
                     } else {
                         // --- ALL-DAY TASKS STRIP ---
-                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { it.dueDateIso == iso && (it.isAllDay || it.startMinutes == null) } }
+                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) } }
                         if (allDayAny) {
                             Row(
                                 modifier = Modifier
@@ -838,7 +838,7 @@ fun WeekCalendarScreen(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 visibleDays.forEach { iso ->
-                                    val ad = filteredTasks.filter { it.dueDateIso == iso && (it.isAllDay || it.startMinutes == null) }
+                                    val ad = filteredTasks.filter { taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         ad.take(3).forEach { t ->
                                             var pillRootOrigin by remember(t.id) { mutableStateOf(Offset.Zero) }
@@ -1201,7 +1201,7 @@ fun WeekCalendarScreen(
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
                                         val timed = filteredTasks.filter {
-                                            it.dueDateIso == iso && !it.isAllDay && it.startMinutes != null
+                                            taskOccursOnDate(it, iso) && !it.isAllDay && it.startMinutes != null
                                         }
                                         val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
@@ -2254,4 +2254,27 @@ private fun assignCalendarOverlapLanes(tasks: List<TaskItem>): Map<String, Calen
     }
     flushCluster()
     return result
+}
+
+
+private fun taskOccursOnDate(task: TaskItem, dateIso: String): Boolean {
+    if (task.dueDateIso.isBlank() || dateIso.isBlank()) return false
+    if (dateIso == task.dueDateIso) return true
+    if (task.repeatRule == RepeatRule.NONE) return false
+    if (dateIso < task.dueDateIso) return false
+    val startCal = TaktDates.fromIso(task.dueDateIso) ?: return false
+    val targetCal = TaktDates.fromIso(dateIso) ?: return false
+    return when (task.repeatRule) {
+        RepeatRule.DAILY -> true
+        RepeatRule.WEEKDAYS -> {
+            val dow = targetCal.get(java.util.Calendar.DAY_OF_WEEK)
+            dow != java.util.Calendar.FRIDAY && dow != java.util.Calendar.SATURDAY
+        }
+        RepeatRule.WEEKLY -> startCal.get(java.util.Calendar.DAY_OF_WEEK) == targetCal.get(java.util.Calendar.DAY_OF_WEEK)
+        RepeatRule.MONTHLY -> startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
+        RepeatRule.YEARLY -> startCal.get(java.util.Calendar.MONTH) == targetCal.get(java.util.Calendar.MONTH) &&
+            startCal.get(java.util.Calendar.DAY_OF_MONTH) == targetCal.get(java.util.Calendar.DAY_OF_MONTH)
+        RepeatRule.CUSTOM -> true
+        RepeatRule.NONE -> false
+    }
 }

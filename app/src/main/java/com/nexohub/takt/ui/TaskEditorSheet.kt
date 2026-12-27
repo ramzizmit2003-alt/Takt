@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -403,10 +404,26 @@ fun TaskEditorSheet(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
                     )
                 } else {
-                    // Interactive Checklist Mode
+                    // Interactive borderless Checklist Mode (Enter adds a new checkbox item)
+                    var focusSubtaskId by remember { mutableStateOf<String?>(null) }
+                    val addEmptyBelow: (String?) -> Unit = { afterId ->
+                        val created = SubtaskItem(title = "")
+                        val list = task.subtasks.toMutableList()
+                        val idx = if (afterId == null) list.lastIndex else list.indexOfFirst { it.id == afterId }
+                        if (idx >= 0) list.add(idx + 1, created) else list.add(created)
+                        focusSubtaskId = created.id
+                        updateTask(task.copy(subtasks = list))
+                    }
                     task.subtasks.forEach { st ->
+                        val rowFocus = remember(st.id) { androidx.compose.ui.focus.FocusRequester() }
+                        LaunchedEffect(focusSubtaskId) {
+                            if (focusSubtaskId == st.id) {
+                                runCatching { rowFocus.requestFocus() }
+                                focusSubtaskId = null
+                            }
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
@@ -418,34 +435,125 @@ fun TaskEditorSheet(
                                     updateTask(task.copy(subtasks = next))
                                 }
                             )
-                            Text(
-                                st.title,
-                                modifier = Modifier.weight(1f),
-                                textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = st.title,
+                                onValueChange = { txt ->
+                                    if (txt.contains("\n")) {
+                                        val clean = txt.replace("\n", "")
+                                        val next = task.subtasks.map {
+                                            if (it.id == st.id) it.copy(title = clean) else it
+                                        }
+                                        val created = SubtaskItem(title = "")
+                                        val mut = next.toMutableList()
+                                        val idx = mut.indexOfFirst { it.id == st.id }
+                                        if (idx >= 0) mut.add(idx + 1, created) else mut.add(created)
+                                        focusSubtaskId = created.id
+                                        updateTask(task.copy(subtasks = mut))
+                                    } else {
+                                        val next = task.subtasks.map {
+                                            if (it.id == st.id) it.copy(title = txt) else it
+                                        }
+                                        updateTask(task.copy(subtasks = next))
+                                    }
+                                },
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    color = if (st.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(TaktPurpleGlow),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onNext = { addEmptyBelow(st.id) },
+                                    onDone = { addEmptyBelow(st.id) }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp)
+                                    .focusRequester(rowFocus),
+                                decorationBox = { inner ->
+                                    if (st.title.isEmpty()) {
+                                        Text(
+                                            if (isAr) "عنصر جديد..." else "Checklist item...",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                    inner()
+                                }
                             )
-                            IconButton(onClick = {
-                                updateTask(task.copy(subtasks = task.subtasks.filterNot { it.id == st.id }))
-                            }) {
-                                Icon(Icons.Default.Close, null, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = {
+                                    updateTask(task.copy(subtasks = task.subtasks.filterNot { it.id == st.id }))
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Close, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Checkbox(checked = false, onCheckedChange = null, enabled = false)
+                        androidx.compose.foundation.text.BasicTextField(
                             value = newSubtask,
-                            onValueChange = { newSubtask = it },
-                            placeholder = { Text(if (isAr) "خطوة جديدة..." else "Add checklist item...") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = {
-                            if (newSubtask.isNotBlank()) {
-                                updateTask(task.copy(subtasks = task.subtasks + SubtaskItem(title = newSubtask.trim())))
-                                newSubtask = ""
+                            onValueChange = { txt ->
+                                if (txt.contains("\n")) {
+                                    val clean = txt.replace("\n", "").trim()
+                                    if (clean.isNotEmpty()) {
+                                        val created = SubtaskItem(title = clean)
+                                        val emptyNext = SubtaskItem(title = "")
+                                        focusSubtaskId = emptyNext.id
+                                        updateTask(task.copy(subtasks = task.subtasks + created + emptyNext))
+                                        newSubtask = ""
+                                    }
+                                } else {
+                                    newSubtask = txt
+                                }
+                            },
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(TaktPurpleGlow),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onNext = {
+                                    if (newSubtask.isNotBlank()) {
+                                        val created = SubtaskItem(title = newSubtask.trim())
+                                        val emptyNext = SubtaskItem(title = "")
+                                        focusSubtaskId = emptyNext.id
+                                        updateTask(task.copy(subtasks = task.subtasks + created + emptyNext))
+                                        newSubtask = ""
+                                    } else {
+                                        addEmptyBelow(null)
+                                    }
+                                },
+                                onDone = {
+                                    if (newSubtask.isNotBlank()) {
+                                        val created = SubtaskItem(title = newSubtask.trim())
+                                        val emptyNext = SubtaskItem(title = "")
+                                        focusSubtaskId = emptyNext.id
+                                        updateTask(task.copy(subtasks = task.subtasks + created + emptyNext))
+                                        newSubtask = ""
+                                    }
+                                }
+                            ),
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                            decorationBox = { inner ->
+                                if (newSubtask.isEmpty()) {
+                                    Text(
+                                        if (isAr) "إضافة عنصر..." else "Add checklist item...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                inner()
                             }
-                        }) {
-                            Icon(Icons.Default.Add, null, tint = TaktPurple)
-                        }
+                        )
                     }
                 }
             }

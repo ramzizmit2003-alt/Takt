@@ -289,6 +289,7 @@ internal fun RangeCalendarDialog(
  * TickTick-style Interactive Vertical Timeline Dialog with draggable & resizable block,
  * red current-time indicator line, and ADVANCED wheel/stepper fallback.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InteractiveTimelineDialog(
     dateIso: String,
@@ -535,11 +536,25 @@ internal fun InteractiveTimelineDialog(
                         }
                     }
                 } else {
-                    // ADVANCED exact Start / End wheel-like stepper picker
+                    // ADVANCED circular clock TimePicker (Start / End)
                     var pickTab by remember { mutableIntStateOf(0) } // 0=Start, 1=End
                     val activeMin = if (pickTab == 0) startMin else endMin
-                    val curH = (activeMin / 60).coerceIn(0, 23)
-                    val curM = activeMin % 60
+                    val timePickerState = key(pickTab) {
+                        rememberTimePickerState(
+                            initialHour = (activeMin / 60).coerceIn(0, 23),
+                            initialMinute = activeMin % 60,
+                            is24Hour = is24h
+                        )
+                    }
+                    LaunchedEffect(pickTab, timePickerState.hour, timePickerState.minute) {
+                        val picked = timePickerState.hour * 60 + timePickerState.minute
+                        if (pickTab == 0) {
+                            startMin = picked
+                            if (endMin <= startMin) endMin = (startMin + 15).coerceAtMost(1440)
+                        } else {
+                            endMin = picked.coerceAtLeast((startMin + 15).coerceAtMost(1440))
+                        }
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         listOf("Start", "End").forEachIndexed { idx, label ->
@@ -563,7 +578,7 @@ internal fun InteractiveTimelineDialog(
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         "${formatCompactTime(startMin, is24h)}  →  ${formatCompactTime(endMin, is24h)}  (${formatDurationLabel(durationMin)})",
                         color = TaktPurpleGlow,
@@ -572,100 +587,19 @@ internal fun InteractiveTimelineDialog(
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TimeStepperColumn(
-                            label = "Hour",
-                            value = if (is24h) curH else (if (curH % 12 == 0) 12 else curH % 12),
-                            maxValue = if (is24h) 23 else 12,
-                            onSetDirect = { entered ->
-                                val nextH = if (is24h) {
-                                    entered.coerceIn(0, 23)
-                                } else {
-                                    val h12 = entered.coerceIn(1, 12) % 12
-                                    if (curH < 12) h12 else h12 + 12
-                                }
-                                val next = nextH * 60 + curM
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 1)
-                                }
-                            },
-                            onInc = {
-                                val next = ((curH + 1) % 24) * 60 + curM
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 60).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 15)
-                                }
-                            },
-                            onDec = {
-                                val next = ((curH + 23) % 24) * 60 + curM
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 60).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 15)
-                                }
-                            }
+                    Spacer(Modifier.height(10.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TimePicker(
+                            state = timePickerState,
+                            colors = TimePickerDefaults.colors(
+                                selectorColor = TaktPurple,
+                                clockDialSelectedContentColor = Color.White,
+                                timeSelectorSelectedContainerColor = TaktPurple.copy(alpha = 0.25f),
+                                timeSelectorSelectedContentColor = TaktPurpleGlow,
+                                periodSelectorSelectedContainerColor = TaktPurple.copy(alpha = 0.28f),
+                                periodSelectorSelectedContentColor = TaktPurpleGlow
+                            )
                         )
-                        Text(":", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        TimeStepperColumn(
-                            label = "Min",
-                            value = curM,
-                            maxValue = 59,
-                            onInc = {
-                                val nextM = (curM + 1) % 60
-                                val next = curH * 60 + nextM
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 1)
-                                }
-                            },
-                            onDec = {
-                                val nextM = (curM + 59) % 60
-                                val next = curH * 60 + nextM
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 1)
-                                }
-                            },
-                            onSetDirect = { entered ->
-                                val clamped = entered.coerceIn(0, 59)
-                                val next = curH * 60 + clamped
-                                if (pickTab == 0) {
-                                    startMin = next
-                                    if (endMin <= startMin) endMin = (startMin + 1).coerceAtMost(1440)
-                                } else {
-                                    endMin = next.coerceAtLeast(startMin + 1)
-                                }
-                            }
-                        )
-                        if (!is24h) {
-                            OutlinedButton(onClick = {
-                                val toggled = ((curH + 12) % 24) * 60 + curM
-                                if (pickTab == 0) {
-                                    startMin = toggled
-                                    if (endMin <= startMin) endMin = (startMin + 60).coerceAtMost(1440)
-                                } else {
-                                    endMin = toggled.coerceAtLeast(startMin + 15)
-                                }
-                            }) {
-                                Text(if (curH < 12) "AM" else "PM", fontWeight = FontWeight.Bold)
-                            }
-                        }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
