@@ -147,9 +147,11 @@ fun WeekCalendarScreen(
 
     // Non-blocking selected task (shows floating Done | Duplicate | Delete pill + resize handles)
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
+    var selectedTaskDateIso by remember { mutableStateOf<String?>(null) }
 
     // Live drag / resize state for existing tasks
     var activeEditTaskId by remember { mutableStateOf<String?>(null) }
+    var activeEditOriginIso by remember { mutableStateOf<String?>(null) }
     var editDraftDateIso by remember { mutableStateOf("") }
     var editDraftStartMin by remember { mutableIntStateOf(0) }
     var editDraftDurationMin by remember { mutableIntStateOf(60) }
@@ -1207,8 +1209,8 @@ fun WeekCalendarScreen(
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
                                             val totalColW = maxWidth
                                             timed.forEach { t ->
-                                                val isEditing = activeEditTaskId == t.id
-                                                val isSelected = selectedTaskId == t.id
+                                                val isEditing = activeEditTaskId == t.id && (activeEditOriginIso == null || activeEditOriginIso == iso)
+                                                val isSelected = selectedTaskId == t.id && (selectedTaskDateIso == null || selectedTaskDateIso == iso)
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
                                                 val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
                                                 val topDp = minuteToYDp(start)
@@ -1271,10 +1273,11 @@ fun WeekCalendarScreen(
                                                                         }
                                                                     }
                                                                     if (releasedAsTap && !movedEarly) {
-                                                                        if (selectedTaskId == t.id) {
+                                                                        if (selectedTaskId == t.id && selectedTaskDateIso == iso) {
                                                                             onEditTask(t)
                                                                         } else {
                                                                             selectedTaskId = t.id
+                                                                            selectedTaskDateIso = iso
                                                                         }
                                                                     } else if (!movedEarly && !releasedAsTap) {
                                                                         var moved = false
@@ -1283,8 +1286,10 @@ fun WeekCalendarScreen(
                                                                         var fDur = t.durationMinutes.coerceIn(15, 1440)
                                                                         try {
                                                                             selectedTaskId = t.id
+                                                                            selectedTaskDateIso = iso
                                                                             activeEditTaskId = t.id
-                                                                            editDraftDateIso = t.dueDateIso
+                                                                            activeEditOriginIso = iso
+                                                                            editDraftDateIso = iso
                                                                             editDraftStartMin = t.startMinutes ?: 0
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                             var cumDx = 0f
@@ -1305,7 +1310,7 @@ fun WeekCalendarScreen(
                                                                                 editDraftDateIso = visibleDays[newColIdx]
                                                                                 if (!change.pressed) break
                                                                             }
-                                                                            moved = editDraftDateIso != t.dueDateIso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
+                                                                            moved = editDraftDateIso != iso || abs(editDraftStartMin - (t.startMinutes ?: 0)) >= 15
                                                                             fDate = editDraftDateIso
                                                                             fStart = editDraftStartMin
                                                                             fDur = editDraftDurationMin
@@ -1362,7 +1367,8 @@ fun WeekCalendarScreen(
                                                                         onDragStart = {
                                                                             cumDy = 0f
                                                                             activeEditTaskId = t.id
-                                                                            editDraftDateIso = t.dueDateIso
+                                                                            activeEditOriginIso = iso
+                                                                            editDraftDateIso = iso
                                                                             editDraftStartMin = t.startMinutes ?: 0
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                         },
@@ -1402,7 +1408,8 @@ fun WeekCalendarScreen(
                                                                         onDragStart = {
                                                                             cumDy = 0f
                                                                             activeEditTaskId = t.id
-                                                                            editDraftDateIso = t.dueDateIso
+                                                                            activeEditOriginIso = iso
+                                                                            editDraftDateIso = iso
                                                                             editDraftStartMin = t.startMinutes ?: 0
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                         },
@@ -1475,7 +1482,7 @@ fun WeekCalendarScreen(
                                     val pillWdp = 196.dp
                                     val colsWdp = (gridWdp - timeAxisWidth).coerceAtLeast(pillWdp)
                                     val colWdp = colsWdp / visibleDays.size.coerceAtLeast(1).toFloat()
-                                    val selColIdx = visibleDays.indexOf(selTask.dueDateIso).coerceAtLeast(0)
+                                    val selColIdx = visibleDays.indexOf(selectedTaskDateIso ?: selTask.dueDateIso).coerceAtLeast(0)
                                     val desiredX = timeAxisWidth + colWdp * (selColIdx + 0.5f) - (pillWdp / 2f)
                                     val maxX = (gridWdp - pillWdp - 4.dp).coerceAtLeast(timeAxisWidth)
                                     val barX = desiredX.coerceIn(timeAxisWidth + 2.dp, maxX)
