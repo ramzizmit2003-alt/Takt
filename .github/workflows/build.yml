@@ -1,4 +1,4 @@
-name: Takt-v3.0.0
+name: Takt-v3.1.0
 
 on:
   push:
@@ -51,11 +51,11 @@ jobs:
           else
             gradle assembleDebug --stacktrace
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Takt-v3.0.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Takt-v3.1.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Takt-v3.0.0
-          path: app/build/outputs/apk/debug/Takt-v3.0.0.apk
+          name: Takt-v3.1.0
+          path: app/build/outputs/apk/debug/Takt-v3.1.0.apk
           if-no-files-found: error
