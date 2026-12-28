@@ -116,7 +116,7 @@ data class TaskItem(
     val isAllDay: Boolean = true,
     val startMinutes: Int? = null,
     val durationMinutes: Int = 60,
-    val reminder: ReminderOption = ReminderOption.NONE,
+    val reminder: ReminderOption = ReminderOption.ON_TIME,
     val constantReminder: Boolean = false,
     val repeatRule: RepeatRule = RepeatRule.NONE,
     val repeatInterval: Int = 1,

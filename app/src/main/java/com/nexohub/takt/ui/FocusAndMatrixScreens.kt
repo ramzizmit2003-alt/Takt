@@ -58,7 +58,8 @@ fun MatrixScreen(
     onToggleTask: (TaskItem) -> Unit,
     onMoveToQuadrant: (TaskItem, Quadrant) -> Unit,
     onQuickAddInQuadrant: (String, Quadrant) -> Unit,
-    onEditTask: (TaskItem) -> Unit
+    onEditTask: (TaskItem) -> Unit,
+    onDeleteTasks: (Set<String>) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val isAr = settings.language == "ar"
@@ -71,6 +72,7 @@ fun MatrixScreen(
     var showQuickBar by remember { mutableStateOf(false) }
     var movePickerTask by remember { mutableStateOf<TaskItem?>(null) }
     var expandedQuadrant by remember { mutableStateOf<Quadrant?>(null) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
 
     // Direct Drag & Drop state across quadrants
     val quadrantBounds = remember { mutableStateMapOf<Quadrant, Rect>() }
@@ -97,39 +99,89 @@ fun MatrixScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    if (isAr) "المصفوفة" else "Matrix",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.weight(1f))
-                Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+            val visibleMatrixIds = tasks.filter { !it.wontDo && (showCompleted || !it.completed) }.map { it.id }.toSet()
+            val allMatrixSelected = visibleMatrixIds.isNotEmpty() && visibleMatrixIds.all { it in selectedIds }
+
+            // Header (swaps to Select All + Delete during Multi-Select)
+            if (selectedIds.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { selectedIds = emptySet() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Exit selection")
                     }
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (showCompleted) {
-                                        if (isAr) "إخفاء المكتملة" else "Hide Completed"
-                                    } else {
-                                        if (isAr) "إظهار المكتملة" else "Show Completed"
-                                    }
-                                )
-                            },
-                            onClick = {
-                                showCompleted = !showCompleted
-                                showMenu = false
-                            }
+                    Text(
+                        "${selectedIds.size} Selected",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedIds = if (allMatrixSelected) emptySet() else visibleMatrixIds
+                        }
+                    ) {
+                        Icon(Icons.Default.SelectAll, contentDescription = "Select All", tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (allMatrixSelected) (if (isAr) "إلغاء الكل" else "Clear")
+                            else (if (isAr) "تحديد الكل" else "Select All"),
+                            color = TaktPurpleGlow,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
+                    }
+                    IconButton(onClick = {
+                        onDeleteTasks(selectedIds)
+                        selectedIds = emptySet()
+                    }) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete selected", tint = Color(0xFFEF4444))
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isAr) "المصفوفة" else "Matrix",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "تحديد الكل" else "Select All") },
+                                onClick = {
+                                    selectedIds = visibleMatrixIds
+                                    showMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (showCompleted) {
+                                            if (isAr) "إخفاء المكتملة" else "Hide Completed"
+                                        } else {
+                                            if (isAr) "إظهار المكتملة" else "Show Completed"
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    showCompleted = !showCompleted
+                                    showMenu = false
+                                }
+                            )
+                        }
                     }
                 }
             }

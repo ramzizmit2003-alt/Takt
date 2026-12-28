@@ -908,8 +908,26 @@ fun TaktApp(
                                         Text(
                                             "${selectedIds.size} Selected",
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 19.sp
+                                            fontSize = 19.sp,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        val allFilteredIds = filteredTasks.map { it.id }.toSet()
+                                        val allSelected = allFilteredIds.isNotEmpty() && allFilteredIds.all { it in selectedIds }
+                                        TextButton(
+                                            onClick = {
+                                                selectedIds = if (allSelected) emptySet() else allFilteredIds
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.SelectAll, contentDescription = "Select All", tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                if (allSelected) (if (isAr) "إلغاء الكل" else "Clear")
+                                                else (if (isAr) "تحديد الكل" else "Select All"),
+                                                color = TaktPurpleGlow,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 } else {
                                     Row(
@@ -960,6 +978,13 @@ fun TaktApp(
                                                         if (selectedIds.isEmpty() && filteredTasks.isNotEmpty()) {
                                                             selectedIds = setOf(filteredTasks.first().id)
                                                         } else selectedIds = emptySet()
+                                                        showTasksMenu = false
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isAr) "تحديد الكل" else "Select All") },
+                                                    onClick = {
+                                                        selectedIds = filteredTasks.map { it.id }.toSet()
                                                         showTasksMenu = false
                                                     }
                                                 )
@@ -1707,7 +1732,10 @@ fun TaktApp(
                             onDuplicateTask = { src ->
                                 persist(state.copy(tasks = state.tasks + src.copy(id = java.util.UUID.randomUUID().toString())))
                             },
-                            onEditTask = { t -> editorTask = t to false }
+                            onEditTask = { t -> editorTask = t to false },
+                            onDeleteTasks = { delIds ->
+                                persist(state.copy(tasks = state.tasks.filterNot { it.id in delIds }))
+                            }
                         )
 
                         AppTab.HABITS -> HabitsScreen(

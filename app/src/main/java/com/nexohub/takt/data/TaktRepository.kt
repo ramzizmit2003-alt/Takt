@@ -42,10 +42,12 @@ class TaktRepository(private val context: Context) {
                 taskMap[inc.id] = inc
                 addedTasks++
             } else {
-                taskMap[inc.id] = existing.copy(
+                taskMap[inc.id] = inc.copy(
                     tags = (existing.tags + inc.tags).distinct(),
                     completedDates = (existing.completedDates + inc.completedDates).distinct(),
-                    excludedDates = (existing.excludedDates + inc.excludedDates).distinct()
+                    excludedDates = (existing.excludedDates + inc.excludedDates).distinct(),
+                    completed = existing.completed || inc.completed,
+                    focusedMinutes = maxOf(existing.focusedMinutes, inc.focusedMinutes)
                 )
             }
         }
@@ -409,7 +411,7 @@ class TaktRepository(private val context: Context) {
                     isAllDay = o.optBoolean("isAllDay", startMin == null),
                     startMinutes = startMin,
                     durationMinutes = o.optInt("durationMinutes", 60).coerceAtLeast(15),
-                    reminder = safeEnum(o.optString("reminder"), ReminderOption.NONE),
+                    reminder = safeEnum(o.optString("reminder"), ReminderOption.ON_TIME),
                     constantReminder = o.optBoolean("constantReminder", false),
                     repeatRule = safeEnum(o.optString("repeatRule"), RepeatRule.NONE),
                     repeatInterval = o.optInt("repeatInterval", 1).coerceAtLeast(1),
