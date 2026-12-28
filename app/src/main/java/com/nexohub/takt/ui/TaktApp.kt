@@ -1001,7 +1001,7 @@ fun TaktApp(
                                     val hasTodayCat = remember(state.tasks, todayIso) {
                                         state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso == todayIso }
                                     }
-                                    val hasHabitCat = remember(state.habits, todayIso) { state.habits.any { todayIso !in it.completedDates } }
+                                    val hasHabitCat = remember(state.habits, todayIso) { state.habits.any { TaktDates.habitOccursOnDate(it, todayIso) && todayIso !in it.completedDates } }
                                     val chipList = remember(hasOverdueCat, hasTodayCat, hasHabitCat) {
                                         buildList {
                                             if (hasOverdueCat) add("Overdue")
@@ -1254,7 +1254,7 @@ fun TaktApp(
                                     val isHabitOnlyTab = activeSmartList == SmartListType.TODAY && activeSubTab == "Habit"
 
                                     if (isHabitOnlyTab) {
-                                        val pendingTodayHabits = state.habits.filter { todayIso !in it.completedDates }
+                                        val pendingTodayHabits = state.habits.filter { TaktDates.habitOccursOnDate(it, todayIso) && todayIso !in it.completedDates }
                                         if (pendingTodayHabits.isEmpty()) {
                                             item {
                                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {

@@ -246,20 +246,31 @@ fun HabitsScreen(
                         HabitSection.NIGHT,
                         HabitSection.OTHERS
                     )
-                    val grouped = remember(habits, isAr) {
+                    val dayHabits = remember(habits, selectedDateIso) {
+                        habits.filter { TaktDates.habitOccursOnDate(it, selectedDateIso) }
+                    }
+                    val grouped = remember(dayHabits, isAr) {
                         buildList<Pair<String, List<HabitItem>>> {
                             orderedDefaults.forEach { sec ->
-                                val items = habits.filter { it.customSectionName.isBlank() && it.section == sec }
+                                val items = dayHabits.filter { it.customSectionName.isBlank() && it.section == sec }
                                 if (items.isNotEmpty()) add((if (isAr) sec.labelAr else sec.labelEn) to items)
                             }
-                            habits
+                            dayHabits
                                 .filter { it.customSectionName.isNotBlank() }
                                 .groupBy { it.customSectionName.trim() }
                                 .forEach { (name, items) -> add(name to items) }
                         }
                     }
 
-                    LazyColumn(
+                    if (dayHabits.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (isAr) "لا توجد عادات مجدولة لهذا اليوم" else "No habits scheduled for this day",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 14.sp
+                            )
+                        }
+                    } else LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 92.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)

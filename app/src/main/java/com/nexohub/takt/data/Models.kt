@@ -568,6 +568,53 @@ object TaktDates {
         }
     }
 
+    fun habitOccursOnDate(habit: HabitItem, dateIso: String): Boolean {
+        if (dateIso.isBlank()) return true
+        val targetCal = (fromIso(dateIso) ?: return true).apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        if (habit.startDateIso.isNotBlank()) {
+            if (dateIso < habit.startDateIso) return false
+            if (habit.goalDays > 0) {
+                val startCal = fromIso(habit.startDateIso)?.apply {
+                    set(Calendar.HOUR_OF_DAY, 12)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                if (startCal != null) {
+                    val diffDays = Math.round((targetCal.timeInMillis - startCal.timeInMillis) / dayMs.toFloat())
+                    if (diffDays < 0 || diffDays >= habit.goalDays) return false
+                }
+            }
+        }
+
+        return when (habit.frequency) {
+            HabitFrequency.DAILY -> true
+            HabitFrequency.WEEKLY -> {
+                if (habit.weeklyDays.isEmpty()) true
+                else targetCal.get(Calendar.DAY_OF_WEEK) in habit.weeklyDays
+            }
+            HabitFrequency.INTERVAL -> {
+                val step = habit.intervalDays.coerceAtLeast(1)
+                val baseIso = habit.startDateIso.ifBlank { dateIso }
+                val startCal = fromIso(baseIso)?.apply {
+                    set(Calendar.HOUR_OF_DAY, 12)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                } ?: return true
+                val diffDays = Math.round((targetCal.timeInMillis - startCal.timeInMillis) / dayMs.toFloat())
+                diffDays >= 0 && diffDays % step == 0
+            }
+        }
+    }
+
     fun computeStreak(completedDates: List<String>, skippedDates: List<String> = emptyList()): Int {
         if (completedDates.isEmpty()) return 0
         val doneSet = completedDates.toSet()
