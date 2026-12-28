@@ -18,6 +18,10 @@ class TaktRepository(private val context: Context) {
         prefs.edit().putString("state_json", json).apply()
     }
 
+    fun clearState() {
+        prefs.edit().remove("state_json").apply()
+    }
+
     fun exportJson(state: TaktState): String = serializeState(state).toString(2)
 
     data class MergeImportResult(

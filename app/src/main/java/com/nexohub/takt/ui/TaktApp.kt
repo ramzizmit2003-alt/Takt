@@ -106,6 +106,36 @@ fun TaktApp(
                     state = state.copy(user = updatedUser)
                     repo.saveState(state)
                 }
+                if (authVersion > 0) {
+                    cloudBusy = true
+                    cloudStatusMsg = ""
+                    when (val res = supabase.downloadBackup()) {
+                        is CloudResult.Ok -> {
+                            val pair = res.value
+                            if (pair != null) {
+                                val mergedRes = repo.importJsonMerged(state, pair.first)
+                                if (mergedRes != null) {
+                                    state = mergedRes.state.copy(user = updatedUser)
+                                    repo.saveState(state)
+                                    TaskReminderScheduler.rescheduleAll(ctx)
+                                    onStateSaved()
+                                    cloudSession = supabase.loadSession()
+                                    cloudStatusIsError = false
+                                    cloudStatusMsg = if (state.settings.language == "ar") {
+                                        "تمت استعادة بيانات حسابك (+${mergedRes.addedTasks} مهمة)"
+                                    } else {
+                                        "Account data restored (+${mergedRes.addedTasks} tasks)"
+                                    }
+                                }
+                            }
+                        }
+                        is CloudResult.Err -> {
+                            cloudStatusIsError = true
+                            cloudStatusMsg = res.message
+                        }
+                    }
+                    cloudBusy = false
+                }
             }
         }
     }
@@ -282,6 +312,22 @@ fun TaktApp(
     }
 
     TaktTheme(state.settings.themeMode) {
+        if (supabase != null && !cloudSession.isSignedIn) {
+            LoginScreen(
+                isAr = isAr,
+                busy = cloudBusy,
+                statusMsg = cloudStatusMsg,
+                statusIsError = cloudStatusIsError,
+                onGoogleSignIn = {
+                    val launched = supabase.launchGoogleSignIn(ctx)
+                    if (!launched) {
+                        cloudStatusIsError = true
+                        cloudStatusMsg = if (isAr) "تعذر فتح المتصفح لتسجيل الدخول" else "Could not open browser for sign-in"
+                    }
+                }
+            )
+            return@TaktTheme
+        }
         BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     ModalNavigationDrawer(
@@ -1894,13 +1940,24 @@ fun TaktApp(
                     if (supabase != null) {
                         scope.launch {
                             cloudBusy = true
+                            runCatching {
+                                supabase.uploadBackup(repo.exportJson(state))
+                            }
+                            val prevTasks = state.tasks
+                            val prevHabits = state.habits
+                            TaskReminderScheduler.syncTasks(ctx, prevTasks, emptyList())
+                            TaskReminderScheduler.syncHabits(ctx, prevHabits, emptyList())
                             supabase.signOut()
                             cloudSession = supabase.loadSession()
-                            state = state.copy(user = UserProfile())
-                            repo.saveState(state)
+                            val keepLang = state.settings.language
+                            val keepTheme = state.settings.themeMode
+                            repo.clearState()
+                            state = TaktState(settings = TaktSettings(language = keepLang, themeMode = keepTheme))
+                            showSettings = false
+                            onStateSaved()
                             cloudBusy = false
                             cloudStatusIsError = false
-                            cloudStatusMsg = if (isAr) "تم تسجيل الخروج" else "Signed out"
+                            cloudStatusMsg = ""
                         }
                     }
                 },

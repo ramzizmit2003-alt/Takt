@@ -661,7 +661,7 @@ fun SettingsDialog(
                                         }
                                     }
                                     TextButton(
-                                        onClick = onGoogleSignOut,
+                                        onClick = { showSignOutConfirm = true },
                                         enabled = !cloudBusy,
                                         modifier = Modifier.align(Alignment.End)
                                     ) {
@@ -687,18 +687,20 @@ fun SettingsDialog(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        var nameInput by remember { mutableStateOf(state.user.displayName) }
-                        var emailInput by remember { mutableStateOf(state.user.email) }
-                        OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text(if (isAr) "الاسم" else "Nickname") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = emailInput, onValueChange = { emailInput = it }, label = { Text(if (isAr) "البريد الإلكتروني" else "Email") }, modifier = Modifier.fillMaxWidth())
-                        Button(
-                            onClick = {
-                                onUpdateUser(UserProfile(signedIn = emailInput.isNotBlank(), displayName = nameInput.trim(), email = emailInput.trim()))
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (isAr) "حفظ الحساب" else "Save Profile") }
+                        if (!cloudSession.isSignedIn) {
+                            Spacer(Modifier.height(8.dp))
+                            var nameInput by remember { mutableStateOf(state.user.displayName) }
+                            var emailInput by remember { mutableStateOf(state.user.email) }
+                            OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text(if (isAr) "الاسم" else "Nickname") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = emailInput, onValueChange = { emailInput = it }, label = { Text(if (isAr) "البريد الإلكتروني" else "Email") }, modifier = Modifier.fillMaxWidth())
+                            Button(
+                                onClick = {
+                                    onUpdateUser(UserProfile(signedIn = emailInput.isNotBlank(), displayName = nameInput.trim(), email = emailInput.trim()))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (isAr) "حفظ الحساب" else "Save Profile") }
+                        }
                     }
 
                     6 -> {
@@ -830,12 +832,23 @@ fun SettingsDialog(
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
             title = { Text(if (isAr) "تسجيل الخروج" else "Sign Out") },
-            text = { Text(if (isAr) "هل أنت متأكد من تسجيل الخروج؟" else "Are you sure you want to sign out?") },
+            text = {
+                Text(
+                    if (isAr) {
+                        "سيتم رفع آخر نسخة من بياناتك إلى السحابة قبل تسجيل الخروج، ثم مسح البيانات المحلية من هذا الجهاز لحين تسجيل الدخول مجدداً."
+                    } else {
+                        "Your latest data will be backed up to the cloud before signing out, then cleared locally until you sign back in."
+                    }
+                )
+            },
             confirmButton = {
-                Button(onClick = {
-                    onUpdateUser(UserProfile())
-                    showSignOutConfirm = false
-                }) { Text(if (isAr) "تأكيد" else "Confirm") }
+                Button(
+                    onClick = {
+                        showSignOutConfirm = false
+                        if (cloudSession.isSignedIn) onGoogleSignOut() else onUpdateUser(UserProfile())
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                ) { Text(if (isAr) "تأكيد" else "Sign Out", color = Color.White) }
             },
             dismissButton = { TextButton(onClick = { showSignOutConfirm = false }) { Text(if (isAr) "إلغاء" else "Cancel") } }
         )
