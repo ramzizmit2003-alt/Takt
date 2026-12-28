@@ -1732,10 +1732,7 @@ fun TaktApp(
                             onDuplicateTask = { src ->
                                 persist(state.copy(tasks = state.tasks + src.copy(id = java.util.UUID.randomUUID().toString())))
                             },
-                            onEditTask = { t -> editorTask = t to false },
-                            onDeleteTasks = { delIds ->
-                                persist(state.copy(tasks = state.tasks.filterNot { it.id in delIds }))
-                            }
+                            onEditTask = { t -> editorTask = t to false }
                         )
 
                         AppTab.HABITS -> HabitsScreen(
@@ -1792,7 +1789,10 @@ fun TaktApp(
                                 val t = TaskItem(title = title, quadrant = q, priority = TaktPrioritySync.quadrantToPriority(q), dueDateIso = todayIso)
                                 persist(state.copy(tasks = state.tasks + t))
                             },
-                            onEditTask = { t -> editorTask = t to false }
+                            onEditTask = { t -> editorTask = t to false },
+                            onDeleteTasks = { delIds ->
+                                persist(state.copy(tasks = state.tasks.filterNot { it.id in delIds }))
+                            }
                         )
 
                         AppTab.FOCUS -> FocusScreen(
