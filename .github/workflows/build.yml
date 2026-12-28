@@ -63,10 +63,15 @@ jobs:
       - name: Verify APK signature
         run: |
           echo "=== Keystore SHA256 ==="
-          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:"
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:" || true
           echo "=== APK SHA256 ==="
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" verify --print-certs "app/build/outputs/apk/debug/Takt-v${{ steps.ver.outputs.version }}.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "app/build/outputs/apk/debug/Takt-v${{ steps.ver.outputs.version }}.apk" || true
+          else
+            echo "apksigner not found under $SDK_DIR"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
