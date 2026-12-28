@@ -74,6 +74,8 @@
                 <action android:name="com.nexohub.takt.TASK_REMINDER_COMPLETE" />
                 <action android:name="com.nexohub.takt.TASK_REMINDER_SNOOZE" />
                 <action android:name="com.nexohub.takt.HABIT_REMINDER_FIRE" />
+                <action android:name="com.nexohub.takt.HABIT_REMINDER_COMPLETE" />
+                <action android:name="com.nexohub.takt.HABIT_REMINDER_SNOOZE" />
             </intent-filter>
         </receiver>
 

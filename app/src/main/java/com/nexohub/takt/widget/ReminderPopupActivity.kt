@@ -3,6 +3,8 @@ package com.nexohub.takt.widget
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -50,23 +52,55 @@ class ReminderPopupActivity : ComponentActivity() {
                     android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
-        val taskId = intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_ID) ?: run { finish(); return }
-        val fallbackTitle = intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_TITLE) ?: "Takt Reminder"
+
         val repo = TaktRepository(this)
         val state = repo.loadState()
-        val initialTask = state.tasks.find { it.id == taskId }
         val isAr = state.settings.language == "ar"
         val is24h = state.settings.timeFormat == TimeFormatMode.H24 ||
             (state.settings.timeFormat == TimeFormatMode.SYSTEM && android.text.format.DateFormat.is24HourFormat(this))
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val title = initialTask?.title ?: fallbackTitle
-        val listName = initialTask?.listName ?: "Inbox"
-        val dateStr = initialTask?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
-        val timeRangeStr = initialTask?.startMinutes?.let { sm ->
-            val endM = (sm + initialTask.durationMinutes) % 1440
-            "${TaktDates.formatMinutes(sm, is24h)} - ${TaktDates.formatMinutes(endM, is24h)}"
-        } ?: ""
+        val isHabit = intent.getBooleanExtra(TaskReminderReceiver.EXTRA_IS_HABIT, false)
+        val habitId = if (isHabit) intent.getStringExtra(TaskReminderReceiver.EXTRA_HABIT_ID) else null
+        val habitTime = if (isHabit) intent.getStringExtra(TaskReminderReceiver.EXTRA_HABIT_TIME).orEmpty() else ""
+        val taskId = if (!isHabit) intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_ID) else null
+
+        if ((isHabit && habitId.isNullOrBlank()) || (!isHabit && taskId.isNullOrBlank())) {
+            finish()
+            return
+        }
+
+        // Play the reminder sound ONCE from the card itself (top notification banner is silent)
+        runCatching {
+            val customUriStr = state.settings.customRingtoneUri
+            val uri = if (customUriStr.isNotBlank()) Uri.parse(customUriStr)
+            else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            if (uri != null) RingtoneManager.getRingtone(this, uri)?.play()
+        }
+
+        val initialHabit = if (isHabit) state.habits.find { it.id == habitId } else null
+        val initialTask = if (!isHabit) state.tasks.find { it.id == taskId } else null
+
+        val notifId = if (isHabit) (habitId + habitTime).hashCode() else taskId.hashCode()
+        val title = if (isHabit) {
+            initialHabit?.name ?: intent.getStringExtra(TaskReminderReceiver.EXTRA_HABIT_NAME) ?: "Habit"
+        } else {
+            initialTask?.title ?: intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_TITLE) ?: "Takt Reminder"
+        }
+        val listName = if (isHabit) (if (isAr) "عادة" else "Habit") else (initialTask?.listName ?: "Inbox")
+        val dateStr = if (isHabit) {
+            if (isAr) "اليوم" else "Today"
+        } else {
+            initialTask?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
+        }
+        val timeRangeStr = if (isHabit) {
+            habitTime
+        } else {
+            initialTask?.startMinutes?.let { sm ->
+                val endM = (sm + initialTask.durationMinutes) % 1440
+                "${TaktDates.formatMinutes(sm, is24h)} - ${TaktDates.formatMinutes(endM, is24h)}"
+            } ?: ""
+        }
 
         setContent {
             TaktTheme(ThemeMode.DARK) {
@@ -107,17 +141,19 @@ class ReminderPopupActivity : ComponentActivity() {
                                     )
                                     Text(listName, color = Color.LightGray, fontSize = 14.sp)
                                     Spacer(Modifier.width(8.dp))
-                                    IconButton(
-                                        onClick = {
-                                            nm.cancel(taskId.hashCode())
-                                            startActivity(Intent(this@ReminderPopupActivity, MainActivity::class.java).apply {
-                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                                putExtra("open_reminder_task_id", taskId)
-                                            })
-                                            finish()
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) { Icon(Icons.Default.Timer, null, tint = Color.LightGray, modifier = Modifier.size(19.dp)) }
+                                    if (!isHabit && taskId != null) {
+                                        IconButton(
+                                            onClick = {
+                                                nm.cancel(notifId)
+                                                startActivity(Intent(this@ReminderPopupActivity, MainActivity::class.java).apply {
+                                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                                    putExtra("open_reminder_task_id", taskId)
+                                                })
+                                                finish()
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) { Icon(Icons.Default.Timer, null, tint = Color.LightGray, modifier = Modifier.size(19.dp)) }
+                                    }
                                     IconButton(
                                         onClick = { finish() },
                                         modifier = Modifier.size(30.dp)
@@ -132,7 +168,16 @@ class ReminderPopupActivity : ComponentActivity() {
                                     fontWeight = FontWeight.Bold
                                 )
 
-                                if (visibleSubtasks.isNotEmpty()) {
+                                if (isHabit && !initialHabit?.quote.isNullOrBlank()) {
+                                    Text(
+                                        initialHabit?.quote.orEmpty(),
+                                        color = Color.LightGray.copy(alpha = 0.8f),
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                }
+
+                                if (!isHabit && taskId != null && visibleSubtasks.isNotEmpty()) {
                                     val doneCount = visibleSubtasks.count { it.completed }
                                     Column(
                                         modifier = Modifier
@@ -185,7 +230,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                                     repo.saveState(cur.copy(tasks = nextTasks))
                                                     TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
                                                     if (allDone) {
-                                                        nm.cancel(taskId.hashCode())
+                                                        nm.cancel(notifId)
                                                         Toast.makeText(
                                                             this@ReminderPopupActivity,
                                                             if (isAr) "تم إتمام المهمة" else "Task completed",
@@ -237,22 +282,36 @@ class ReminderPopupActivity : ComponentActivity() {
                                     Button(
                                         onClick = {
                                             val cur = repo.loadState()
-                                            repo.saveState(
-                                                cur.copy(
-                                                    tasks = cur.tasks.map {
-                                                        if (it.id == taskId) {
-                                                            val nextDates = if (it.repeatRule != RepeatRule.NONE) {
-                                                                (it.completedDates + todayIso).distinct()
-                                                            } else it.completedDates
-                                                            it.copy(completed = true, completedDates = nextDates)
-                                                        } else it
-                                                    }
+                                            if (isHabit && habitId != null) {
+                                                repo.saveState(
+                                                    cur.copy(
+                                                        habits = cur.habits.map { h ->
+                                                            if (h.id == habitId) h.copy(completedDates = (h.completedDates + todayIso).distinct()) else h
+                                                        }
+                                                    )
                                                 )
-                                            )
-                                            nm.cancel(taskId.hashCode())
-                                            TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
-                                            Toast.makeText(this@ReminderPopupActivity, if (isAr) "تم إتمام المهمة" else "Task completed", Toast.LENGTH_SHORT).show()
-                                            finish()
+                                                nm.cancel(notifId)
+                                                TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
+                                                Toast.makeText(this@ReminderPopupActivity, if (isAr) "تم إتمام العادة" else "Habit completed", Toast.LENGTH_SHORT).show()
+                                                finish()
+                                            } else if (taskId != null) {
+                                                repo.saveState(
+                                                    cur.copy(
+                                                        tasks = cur.tasks.map {
+                                                            if (it.id == taskId) {
+                                                                val nextDates = if (it.repeatRule != RepeatRule.NONE) {
+                                                                    (it.completedDates + todayIso).distinct()
+                                                                } else it.completedDates
+                                                                it.copy(completed = true, completedDates = nextDates)
+                                                            } else it
+                                                        }
+                                                    )
+                                                )
+                                                nm.cancel(notifId)
+                                                TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
+                                                Toast.makeText(this@ReminderPopupActivity, if (isAr) "تم إتمام المهمة" else "Task completed", Toast.LENGTH_SHORT).show()
+                                                finish()
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
                                         modifier = Modifier.weight(1f).height(58.dp),
@@ -275,17 +334,23 @@ class ReminderPopupActivity : ComponentActivity() {
                                     "Tomorrow" to 1440L,
                                     "Next 2d" to 2880L
                                 )
+                                val scheduleSnooze: (String, Long) -> Unit = { lbl, mins ->
+                                    val triggerAt = System.currentTimeMillis() + mins * 60_000L
+                                    if (isHabit && habitId != null) {
+                                        TaskReminderScheduler.scheduleAt(this@ReminderPopupActivity, "habit_$habitId", title, triggerAt, isHabit = true, habitId = habitId, habitTime = habitTime)
+                                    } else if (taskId != null) {
+                                        TaskReminderScheduler.scheduleAt(this@ReminderPopupActivity, taskId, title, triggerAt)
+                                    }
+                                    nm.cancel(notifId)
+                                    Toast.makeText(this@ReminderPopupActivity, "Snoozed $lbl", Toast.LENGTH_SHORT).show()
+                                    finish()
+                                }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     snoozeOpts.take(3).forEach { (lbl, mins) ->
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = Color(0xFF2D2640),
-                                            modifier = Modifier.weight(1f).clickable {
-                                                TaskReminderScheduler.scheduleAt(this@ReminderPopupActivity, taskId, title, System.currentTimeMillis() + mins * 60_000L)
-                                                nm.cancel(taskId.hashCode())
-                                                Toast.makeText(this@ReminderPopupActivity, "Snoozed $lbl", Toast.LENGTH_SHORT).show()
-                                                finish()
-                                            }
+                                            modifier = Modifier.weight(1f).clickable { scheduleSnooze(lbl, mins) }
                                         ) {
                                             Text(lbl, color = TaktPurpleGlow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 15.dp).wrapContentWidth(Alignment.CenterHorizontally))
                                         }
@@ -296,12 +361,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = Color(0xFF2D2640),
-                                            modifier = Modifier.weight(1f).clickable {
-                                                TaskReminderScheduler.scheduleAt(this@ReminderPopupActivity, taskId, title, System.currentTimeMillis() + mins * 60_000L)
-                                                nm.cancel(taskId.hashCode())
-                                                Toast.makeText(this@ReminderPopupActivity, "Snoozed $lbl", Toast.LENGTH_SHORT).show()
-                                                finish()
-                                            }
+                                            modifier = Modifier.weight(1f).clickable { scheduleSnooze(lbl, mins) }
                                         ) {
                                             Text(lbl, color = TaktPurpleGlow, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 15.dp).wrapContentWidth(Alignment.CenterHorizontally))
                                         }

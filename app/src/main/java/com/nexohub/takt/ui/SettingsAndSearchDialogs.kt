@@ -392,20 +392,7 @@ fun SettingsDialog(
                         ToggleRow(if (isAr) "اهتزاز لمسي (Haptics)" else "App Haptics", s.appHaptics) {
                             onUpdateSettings(s.copy(appHaptics = it))
                         }
-                        Text(if (isAr) "نغمة التنبيه" else "Sound Tone", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SoundTone.values().forEach { tone ->
-                                FilterChip(
-                                    selected = s.soundTone == tone,
-                                    onClick = {
-                                        onUpdateSettings(s.copy(soundTone = tone))
-                                        playSoundTone(tone, gentle = true)
-                                    },
-                                    label = { Text(if (isAr) tone.labelAr else tone.labelEn, fontSize = 10.sp) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface,

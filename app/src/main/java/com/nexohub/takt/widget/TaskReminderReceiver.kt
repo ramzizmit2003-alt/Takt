@@ -28,38 +28,94 @@ class TaskReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val repo = TaktRepository(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (intent.action == ACTION_HABIT_FIRE) {
-            val habitId = intent.getStringExtra(EXTRA_HABIT_ID) ?: return
-            val habitName = intent.getStringExtra(EXTRA_HABIT_NAME) ?: "Habit"
-            val timeStr = intent.getStringExtra(EXTRA_HABIT_TIME) ?: return
-            ensureChannel(nm)
-            val openMain = PendingIntent.getActivity(
-                context,
-                (habitId + timeStr).hashCode(),
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val habitNotif = NotificationCompat.Builder(context, CHANNEL_HABIT_REMINDERS)
-                .setSmallIcon(R.drawable.takt_logo)
-                .setContentTitle(habitName)
-                .setContentText("Habit reminder • $timeStr")
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setAutoCancel(true)
-                .setContentIntent(openMain)
-                .build()
-            nm.notify((habitId + timeStr).hashCode(), habitNotif)
-            runCatching {
-                val customUriStr = repo.loadState().settings.customRingtoneUri
-                val uri = if (customUriStr.isNotBlank()) Uri.parse(customUriStr)
-                    else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                if (uri != null) RingtoneManager.getRingtone(context, uri)?.play()
+        when (intent.action) {
+            ACTION_HABIT_COMPLETE -> {
+                val habitId = intent.getStringExtra(EXTRA_HABIT_ID) ?: return
+                val timeStr = intent.getStringExtra(EXTRA_HABIT_TIME) ?: ""
+                val today = TaktDates.todayIso()
+                val state = repo.loadState()
+                val updated = state.copy(
+                    habits = state.habits.map { h ->
+                        if (h.id == habitId) h.copy(completedDates = (h.completedDates + today).distinct()) else h
+                    }
+                )
+                repo.saveState(updated)
+                nm.cancel((habitId + timeStr).hashCode())
+                Toast.makeText(context, "Habit completed", Toast.LENGTH_SHORT).show()
+                TaktWidgetProvider.refreshAll(context)
+                return
             }
-            // Reschedule for tomorrow
-            TaskReminderScheduler.scheduleHabitTime(context, habitId, habitName, timeStr, forceNextDay = true)
-            return
+            ACTION_HABIT_SNOOZE -> {
+                val habitId = intent.getStringExtra(EXTRA_HABIT_ID) ?: return
+                val habitName = intent.getStringExtra(EXTRA_HABIT_NAME) ?: "Habit"
+                val timeStr = intent.getStringExtra(EXTRA_HABIT_TIME) ?: ""
+                nm.cancel((habitId + timeStr).hashCode())
+                val triggerAt = System.currentTimeMillis() + 15 * 60 * 1000L
+                TaskReminderScheduler.scheduleAt(context, "habit_$habitId", habitName, triggerAt, isHabit = true, habitId = habitId, habitTime = timeStr)
+                Toast.makeText(context, "Snoozed for 15 min", Toast.LENGTH_SHORT).show()
+                return
+            }
+            ACTION_HABIT_FIRE -> {
+                val habitId = intent.getStringExtra(EXTRA_HABIT_ID) ?: return
+                val habitName = intent.getStringExtra(EXTRA_HABIT_NAME) ?: "Habit"
+                val timeStr = intent.getStringExtra(EXTRA_HABIT_TIME) ?: return
+                ensureChannel(nm)
+
+                val popupIntent = Intent(context, ReminderPopupActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    putExtra(EXTRA_IS_HABIT, true)
+                    putExtra(EXTRA_HABIT_ID, habitId)
+                    putExtra(EXTRA_HABIT_NAME, habitName)
+                    putExtra(EXTRA_HABIT_TIME, timeStr)
+                }
+                val openPi = PendingIntent.getActivity(
+                    context,
+                    (habitId + timeStr).hashCode(),
+                    popupIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val completePi = PendingIntent.getBroadcast(
+                    context,
+                    (habitId + timeStr).hashCode() + 1,
+                    Intent(context, TaskReminderReceiver::class.java).apply {
+                        action = ACTION_HABIT_COMPLETE
+                        putExtra(EXTRA_HABIT_ID, habitId)
+                        putExtra(EXTRA_HABIT_TIME, timeStr)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val snoozePi = PendingIntent.getBroadcast(
+                    context,
+                    (habitId + timeStr).hashCode() + 2,
+                    Intent(context, TaskReminderReceiver::class.java).apply {
+                        action = ACTION_HABIT_SNOOZE
+                        putExtra(EXTRA_HABIT_ID, habitId)
+                        putExtra(EXTRA_HABIT_NAME, habitName)
+                        putExtra(EXTRA_HABIT_TIME, timeStr)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val habitNotif = NotificationCompat.Builder(context, CHANNEL_HABIT_REMINDERS)
+                    .setSmallIcon(R.drawable.takt_logo)
+                    .setContentTitle(habitName)
+                    .setContentText("Habit reminder • $timeStr")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(openPi)
+                    .setFullScreenIntent(openPi, true)
+                    .addAction(0, "Complete", completePi)
+                    .addAction(0, "Snooze 15m", snoozePi)
+                    .build()
+                nm.notify((habitId + timeStr).hashCode(), habitNotif)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(context)) {
+                    runCatching { context.startActivity(popupIntent) }
+                }
+                // Reschedule for tomorrow
+                TaskReminderScheduler.scheduleHabitTime(context, habitId, habitName, timeStr, forceNextDay = true)
+                return
+            }
         }
         val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
 
@@ -67,7 +123,13 @@ class TaskReminderReceiver : BroadcastReceiver() {
             ACTION_COMPLETE -> {
                 val state = repo.loadState()
                 val updated = state.copy(
-                    tasks = state.tasks.map { if (it.id == taskId) it.copy(completed = true) else it }
+                    tasks = state.tasks.map {
+                        if (it.id == taskId) {
+                            val today = TaktDates.todayIso()
+                            val nextDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + today).distinct() else it.completedDates
+                            it.copy(completed = true, completedDates = nextDates)
+                        } else it
+                    }
                 )
                 repo.saveState(updated)
                 nm.cancel(taskId.hashCode())
@@ -123,6 +185,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .setContentText("Scheduled task reminder")
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setSilent(true)
                     .setAutoCancel(true)
                     .setContentIntent(openPi)
                     .setFullScreenIntent(openPi, true)
@@ -131,29 +194,25 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     .build()
 
                 nm.notify(taskId.hashCode(), notif)
-                // If user granted 'Appear on top' (SYSTEM_ALERT_WINDOW), open ReminderPopupActivity immediately over any app
+                // Sound plays ONLY inside ReminderPopupActivity (the card), never from the top banner
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(context)) {
                     runCatching { context.startActivity(popupIntent) }
-                }
-                // Play user-selected default phone notification sound if configured
-                runCatching {
-                    val customUriStr = repo.loadState().settings.customRingtoneUri
-                    val uri = if (customUriStr.isNotBlank()) Uri.parse(customUriStr)
-                        else RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                    if (uri != null) RingtoneManager.getRingtone(context, uri)?.play()
                 }
             }
         }
     }
 
     companion object {
-        const val CHANNEL_ID = "takt_task_reminders"
+        const val CHANNEL_ID = "takt_task_reminders_silent"
         const val ACTION_FIRE = "com.nexohub.takt.TASK_REMINDER_FIRE"
         const val ACTION_COMPLETE = "com.nexohub.takt.TASK_REMINDER_COMPLETE"
         const val ACTION_SNOOZE = "com.nexohub.takt.TASK_REMINDER_SNOOZE"
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_TASK_TITLE = "task_title"
         const val ACTION_HABIT_FIRE = "com.nexohub.takt.HABIT_REMINDER_FIRE"
+        const val ACTION_HABIT_COMPLETE = "com.nexohub.takt.HABIT_REMINDER_COMPLETE"
+        const val ACTION_HABIT_SNOOZE = "com.nexohub.takt.HABIT_REMINDER_SNOOZE"
+        const val EXTRA_IS_HABIT = "is_habit"
         const val EXTRA_HABIT_ID = "habit_id"
         const val EXTRA_HABIT_NAME = "habit_name"
         const val EXTRA_HABIT_TIME = "habit_time"
@@ -162,7 +221,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
         const val GROUP_TASKS = "takt_group_tasks"
         const val CHANNEL_POMO_TIMER = "takt_pomo_timer"
         const val CHANNEL_COUNTDOWN = "takt_countdown_ringtone"
-        const val CHANNEL_HABIT_REMINDERS = "takt_habit_reminders"
+        const val CHANNEL_HABIT_REMINDERS = "takt_habit_reminders_silent"
 
         fun ensureAllChannels(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -198,21 +257,23 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 }
                 val taskCh = NotificationChannel(
                     CHANNEL_ID,
-                    "Task Ringtone",
+                    "Task Reminders (Silent Banner)",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     group = GROUP_TASKS
-                    enableVibration(true)
-                    description = "Alerts when a scheduled task reminder arrives"
+                    setSound(null, null)
+                    enableVibration(false)
+                    description = "Shows the reminder card; sound plays from the card only"
                 }
                 val habitCh = NotificationChannel(
                     CHANNEL_HABIT_REMINDERS,
-                    "Habit Ringtone",
+                    "Habit Reminders (Silent Banner)",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     group = GROUP_TASKS
-                    enableVibration(true)
-                    description = "Alerts for scheduled habit reminders"
+                    setSound(null, null)
+                    enableVibration(false)
+                    description = "Shows the habit reminder card; sound plays from the card only"
                 }
                 nm.createNotificationChannels(listOf(pomoTimer, countdown, taskCh, habitCh))
             }
@@ -414,17 +475,33 @@ object TaskReminderScheduler {
         }
     }
 
-    fun scheduleAt(context: Context, taskId: String, title: String, triggerMs: Long) {
+    fun scheduleAt(
+        context: Context,
+        taskId: String,
+        title: String,
+        triggerMs: Long,
+        isHabit: Boolean = false,
+        habitId: String = "",
+        habitTime: String = ""
+    ) {
         runCatching {
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = PendingIntent.getBroadcast(
-                context,
-                taskId.hashCode(),
-                Intent(context, TaskReminderReceiver::class.java).apply {
+            val fireIntent = Intent(context, TaskReminderReceiver::class.java).apply {
+                if (isHabit) {
+                    action = TaskReminderReceiver.ACTION_HABIT_FIRE
+                    putExtra(TaskReminderReceiver.EXTRA_HABIT_ID, habitId)
+                    putExtra(TaskReminderReceiver.EXTRA_HABIT_NAME, title)
+                    putExtra(TaskReminderReceiver.EXTRA_HABIT_TIME, habitTime)
+                } else {
                     action = TaskReminderReceiver.ACTION_FIRE
                     putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId)
                     putExtra(TaskReminderReceiver.EXTRA_TASK_TITLE, title)
-                },
+                }
+            }
+            val pi = PendingIntent.getBroadcast(
+                context,
+                taskId.hashCode(),
+                fireIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val showPi = PendingIntent.getActivity(
