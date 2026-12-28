@@ -73,6 +73,10 @@ private fun calDesaturated(base: Color, factor: Float = 0.72f, alpha: Float = 0.
     return Color(red = r, green = g, blue = b, alpha = alpha)
 }
 
+private fun calIsTaskDoneOn(t: TaskItem, iso: String, todayIso: String): Boolean =
+    if (t.repeatRule == RepeatRule.NONE) t.completed
+    else iso in t.completedDates || (iso == todayIso && t.completed)
+
 private fun dynamicListHeaderLabel(selectedIso: String, todayIso: String, isAr: Boolean): String {
     val diff = TaktDates.daysUntil(selectedIso) ?: 0
     val cal = TaktDates.fromIso(selectedIso) ?: TaktDates.todayCalendar()
@@ -630,7 +634,7 @@ fun WeekCalendarScreen(
                                                         .fillMaxWidth()
                                                         .padding(top = 2.dp)
                                                         .clip(RoundedCornerShape(4.dp))
-                                                        .background(if (if (dt.repeatRule == RepeatRule.NONE) dt.completed else iso in dt.completedDates) calDesaturated(calPriorityColor(dt.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(dt.priority))
+                                                        .background(if (calIsTaskDoneOn(dt, iso, todayIso)) calDesaturated(calPriorityColor(dt.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(dt.priority))
                                                         .clickable { onEditTask(dt) }
                                                         .padding(horizontal = 3.dp, vertical = 1.dp)
                                                 )
@@ -860,7 +864,7 @@ fun WeekCalendarScreen(
                                                     .fillMaxWidth()
                                                     .onGloballyPositioned { coords -> pillRootOrigin = coords.positionInRoot() }
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(if (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) calDesaturated(calPriorityColor(t.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(t.priority))
+                                                    .background(if (calIsTaskDoneOn(t, iso, todayIso)) calDesaturated(calPriorityColor(t.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(t.priority))
                                                     .pointerInput(t.id) {
                                                         val touchSlop = viewConfiguration.touchSlop
                                                         val longPressMs = viewConfiguration.longPressTimeoutMillis
@@ -1251,7 +1255,7 @@ fun WeekCalendarScreen(
                                                             .clip(RoundedCornerShape(6.dp))
                                                             .background(
                                                                 run {
-                                                                    val doneNow = if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates
+                                                                    val doneNow = calIsTaskDoneOn(t, iso, todayIso)
                                                                     val baseCol = calPriorityColor(t.priority)
                                                                     when {
                                                                         doneNow -> calDesaturated(baseCol, factor = 0.78f, alpha = 0.48f)
@@ -1371,7 +1375,7 @@ fun WeekCalendarScreen(
                                                     ) {
                                                         Column {
                                                             val allowWrap = dur >= 120 && segW >= 42.dp
-                                                            val isDoneBlock = if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates
+                                                            val isDoneBlock = calIsTaskDoneOn(t, iso, todayIso)
                                                             Text(
                                                                 t.title,
                                                                 color = if (isDoneBlock) Color.White.copy(alpha = 0.58f) else Color.White,
@@ -1381,12 +1385,12 @@ fun WeekCalendarScreen(
                                                                 maxLines = if (allowWrap) 2 else 1,
                                                                 softWrap = allowWrap,
                                                                 overflow = TextOverflow.Ellipsis,
-                                                                textDecoration = if (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) TextDecoration.LineThrough else null
+                                                                textDecoration = if (isDoneBlock) TextDecoration.LineThrough else null
                                                             )
                                                             if (dur >= 45 && segW >= 54.dp) {
                                                                 Text(
                                                                     formatCompactTime(start, is24h),
-                                                                    color = Color.White.copy(alpha = 0.85f),
+                                                                    color = if (isDoneBlock) Color.White.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.85f),
                                                                     fontSize = 8.sp,
                                                                     maxLines = 1,
                                                                     softWrap = false,
@@ -1545,24 +1549,27 @@ fun WeekCalendarScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            val selOccIso = selectedTaskDateIso ?: selTask.dueDateIso
+                                            val selIsDone = calIsTaskDoneOn(selTask, selOccIso, todayIso)
                                             Text(
-                                                if (if (selTask.repeatRule == RepeatRule.NONE) selTask.completed else (selectedTaskDateIso ?: selTask.dueDateIso) in selTask.completedDates) "Undo" else "Done",
+                                                if (selIsDone) "Undo" else "Done",
                                                 color = TaktPurpleGlow,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .noRippleClickable {
-                                                        val occIso = selectedTaskDateIso ?: selTask.dueDateIso
+                                                        val occIso = selOccIso
                                                         if (selTask.repeatRule == RepeatRule.NONE) {
                                                             onUpdateTask(selTask.copy(completed = !selTask.completed))
                                                         } else {
-                                                            val nextDone = if (occIso in selTask.completedDates) {
+                                                            val nextDates = if (selIsDone) {
                                                                 selTask.completedDates - occIso
                                                             } else {
-                                                                selTask.completedDates + occIso
+                                                                (selTask.completedDates + occIso).distinct()
                                                             }
-                                                            onUpdateTask(selTask.copy(completedDates = nextDone))
+                                                            val nextCompleted = if (occIso == todayIso) !selIsDone else selTask.completed
+                                                            onUpdateTask(selTask.copy(completed = nextCompleted, completedDates = nextDates))
                                                         }
                                                         selectedTaskId = null
                                                         selectedTaskDateIso = null

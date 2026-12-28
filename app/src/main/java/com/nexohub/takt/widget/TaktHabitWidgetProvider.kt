@@ -6,7 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.Rect
+import android.net.Uri
+import java.io.File
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
@@ -46,11 +51,27 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE_HABIT = "com.nexohub.takt.WIDGET_TOGGLE_HABIT"
         const val EXTRA_HABIT_ID = "habit_id"
 
+        private fun loadHabitBitmap(context: Context, imagePathOrUri: String): Bitmap? {
+            if (imagePathOrUri.isBlank()) return null
+            return runCatching {
+                if (imagePathOrUri.startsWith("content://") || imagePathOrUri.startsWith("file://")) {
+                    context.contentResolver.openInputStream(Uri.parse(imagePathOrUri))?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                } else {
+                    val f = File(imagePathOrUri)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }
+            }.getOrNull()
+        }
+
         private fun renderProgressRing(
+            context: Context,
             progressFraction: Float,
             centerText: String,
             accentHex: String,
-            isLight: Boolean
+            isLight: Boolean,
+            imagePathOrUri: String = ""
         ): Bitmap {
             val size = 216
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -79,14 +100,33 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
                 canvas.drawArc(rect, -90f, sweep, false, arcPaint)
             }
 
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (isLight) Color.rgb(17, 13, 29) else Color.rgb(250, 248, 255)
-                textSize = 68f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val avatarBmp = loadHabitBitmap(context, imagePathOrUri)
+            if (avatarBmp != null) {
+                val radius = (size / 2f) - pad - (stroke / 2f) - 4f
+                val cx = size / 2f
+                val cy = size / 2f
+                val clipPath = Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) }
+                canvas.save()
+                canvas.clipPath(clipPath)
+                val side = minOf(avatarBmp.width, avatarBmp.height)
+                val srcLeft = (avatarBmp.width - side) / 2
+                val srcTop = (avatarBmp.height - side) / 2
+                val srcRect = Rect(srcLeft, srcTop, srcLeft + side, srcTop + side)
+                val dstRect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(avatarBmp, srcRect, dstRect, bmpPaint)
+                canvas.restore()
+                avatarBmp.recycle()
+            } else {
+                val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (isLight) Color.rgb(17, 13, 29) else Color.rgb(250, 248, 255)
+                    textSize = 68f
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                val textY = size / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(centerText, size / 2f, textY, textPaint)
             }
-            val textY = size / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(centerText, size / 2f, textY, textPaint)
             return bmp
         }
 
@@ -117,7 +157,7 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.habit_widget_streak, "0/7")
                     views.setImageViewBitmap(
                         R.id.habit_widget_ring,
-                        renderProgressRing(0f, "✨", "#7C3AED", isLight)
+                        renderProgressRing(context, 0f, "✨", "#7C3AED", isLight)
                     )
                     for (i in 0 until 7) {
                         val lbl = week.getOrNull(i)?.let { TaktDates.shortDayName(it).take(1) } ?: "S"
@@ -135,7 +175,7 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.habit_widget_streak, "${streak}🔥")
                     views.setImageViewBitmap(
                         R.id.habit_widget_ring,
-                        renderProgressRing(doneCount / 7f, iconDisplay, habit.monogramColorHex, isLight)
+                        renderProgressRing(context, doneCount / 7f, iconDisplay, habit.monogramColorHex, isLight, habit.customImageUri)
                     )
 
                     for (i in 0 until 7) {

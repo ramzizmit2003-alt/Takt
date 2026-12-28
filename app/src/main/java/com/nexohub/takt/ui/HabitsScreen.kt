@@ -2474,7 +2474,7 @@ private fun saveHabitImageLocally(context: android.content.Context, sourceUri: U
 }
 
 @Composable
-private fun HabitAvatarImage(imagePathOrUri: String, modifier: Modifier = Modifier) {
+internal fun HabitAvatarImage(imagePathOrUri: String, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val bitmapState = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,

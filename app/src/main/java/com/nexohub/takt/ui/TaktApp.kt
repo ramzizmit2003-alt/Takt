@@ -812,7 +812,7 @@ fun TaktApp(
                                             leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
                                             text = { Text("Done") },
                                             onClick = {
-                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true) else it }))
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true, completedDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + todayIso).distinct() else it.completedDates) else it }))
                                                 selectedIds = emptySet(); showMultiMoreMenu = false
                                             }
                                         )
@@ -1100,7 +1100,15 @@ fun TaktApp(
                                                         } else {
                                                             undoTaskState = t
                                                             playSoundTone(state.settings.soundTone, gentle = true)
-                                                            persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
+                                                            persist(state.copy(tasks = state.tasks.map {
+    if (it.id == t.id) {
+        val nextDone = !it.completed
+        val nextDates = if (it.repeatRule != RepeatRule.NONE) {
+            if (nextDone) (it.completedDates + todayIso).distinct() else it.completedDates - todayIso
+        } else it.completedDates
+        it.copy(completed = nextDone, completedDates = nextDates)
+    } else it
+}))
                                                         }
                                                     },
                                                 contentAlignment = Alignment.Center
@@ -1293,6 +1301,7 @@ fun TaktApp(
                                                         ) {
                                                             when {
                                                                 done -> Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                                h.customImageUri.isNotBlank() -> HabitAvatarImage(h.customImageUri, Modifier.fillMaxSize())
                                                                 h.monogramLetter.isNotBlank() -> Text(h.monogramLetter.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                                                 else -> Text(h.icon, fontSize = 17.sp)
                                                             }
@@ -1779,7 +1788,15 @@ fun TaktApp(
                             tasks = state.tasks,
                             settings = state.settings,
                             onToggleTask = { t ->
-                                persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(completed = !it.completed) else it }))
+                                persist(state.copy(tasks = state.tasks.map {
+    if (it.id == t.id) {
+        val nextDone = !it.completed
+        val nextDates = if (it.repeatRule != RepeatRule.NONE) {
+            if (nextDone) (it.completedDates + todayIso).distinct() else it.completedDates - todayIso
+        } else it.completedDates
+        it.copy(completed = nextDone, completedDates = nextDates)
+    } else it
+}))
                             },
                             onMoveToQuadrant = { t, q ->
                                 val syncedPrio = TaktPrioritySync.quadrantToPriority(q)
@@ -2501,7 +2518,7 @@ fun TaktApp(
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
                                     Button(
                                         onClick = {
-                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) it.copy(completed = true) else it }))
+                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) it.copy(completed = true, completedDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + todayIso).distinct() else it.completedDates) else it }))
                                             reminderPopupTask = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
