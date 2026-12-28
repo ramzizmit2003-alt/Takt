@@ -167,7 +167,7 @@ class TaktHabitWidgetProvider : AppWidgetProvider() {
                     }
                 } else {
                     val iconDisplay = habit.monogramLetter.ifBlank { habit.icon }
-                    val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
+                    val streak = TaktDates.computeStreakForHabit(habit)
                     val doneCount = week.count { it in habit.completedDates }
 
                     views.setTextViewText(R.id.habit_widget_name, habit.name)

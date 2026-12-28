@@ -75,7 +75,7 @@ private fun calDesaturated(base: Color, factor: Float = 0.72f, alpha: Float = 0.
 
 private fun calIsTaskDoneOn(t: TaskItem, iso: String, todayIso: String): Boolean =
     if (t.repeatRule == RepeatRule.NONE) t.completed
-    else iso in t.completedDates || (iso == todayIso && t.completed)
+    else iso in t.completedDates
 
 private fun dynamicListHeaderLabel(selectedIso: String, todayIso: String, isAr: Boolean): String {
     val diff = TaktDates.daysUntil(selectedIso) ?: 0
@@ -1568,8 +1568,7 @@ fun WeekCalendarScreen(
                                                             } else {
                                                                 (selTask.completedDates + occIso).distinct()
                                                             }
-                                                            val nextCompleted = if (occIso == todayIso) !selIsDone else selTask.completed
-                                                            onUpdateTask(selTask.copy(completed = nextCompleted, completedDates = nextDates))
+                                                            onUpdateTask(selTask.copy(completedDates = nextDates))
                                                         }
                                                         selectedTaskId = null
                                                         selectedTaskDateIso = null

@@ -77,6 +77,15 @@ fun TaskEditorSheet(
         if (!isNew && next.title.isNotBlank()) onSave(next) // Auto-save for existing tasks
     }
 
+    val latestTask by rememberUpdatedState(task)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestTask.title.isNotBlank()) {
+                onSave(latestTask)
+            }
+        }
+    }
+
     fun toggleChecklistWithConversion() {
         val nextChecklist = !task.isChecklistMode
         if (nextChecklist) {
@@ -430,6 +439,66 @@ fun TaskEditorSheet(
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
                     )
+                    val inlineLines = task.description.lines()
+                    val hasInlineChecks = inlineLines.any {
+                        val tr = it.trimStart()
+                        tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
+                    }
+                    if (hasInlineChecks) {
+                        Spacer(Modifier.height(10.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            inlineLines.forEachIndexed { idx, rawLine ->
+                                val tr = rawLine.trimStart()
+                                val isUnchecked = tr.startsWith("- [ ] ")
+                                val isChecked = tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
+                                if (isUnchecked || isChecked) {
+                                    val label = tr.drop(6)
+                                    val toggleLine: (Boolean) -> Unit = { nextChecked ->
+                                        val mut = inlineLines.toMutableList()
+                                        mut[idx] = (if (nextChecked) "- [x] " else "- [ ] ") + label
+                                        updateTask(task.copy(description = mut.joinToString("\n")))
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { toggleLine(!isChecked) }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = toggleLine,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            label,
+                                            fontSize = 14.sp,
+                                            color = if (isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                            textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                } else if (rawLine.isNotBlank()) {
+                                    Text(
+                                        rawLine.trim(),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
                     // Interactive borderless Checklist Mode (Enter adds a new checkbox item)
                     var focusSubtaskId by remember { mutableStateOf<String?>(null) }
@@ -462,19 +531,21 @@ fun TaskEditorSheet(
                                     val realSubs = next.filter { it.title.isNotBlank() }
                                     val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
                                     val today = TaktDates.todayIso()
-                                    val nextParentDone = when {
-                                        allDone -> true
-                                        !checked && task.completed -> false
-                                        else -> task.completed
-                                    }
-                                    val nextDates = if (task.repeatRule != RepeatRule.NONE) {
-                                        when {
+                                    if (task.repeatRule != RepeatRule.NONE) {
+                                        val nextDates = when {
                                             allDone -> (task.completedDates + today).distinct()
                                             !checked -> task.completedDates - today
                                             else -> task.completedDates
                                         }
-                                    } else task.completedDates
-                                    updateTask(task.copy(subtasks = next, completed = nextParentDone, completedDates = nextDates))
+                                        updateTask(task.copy(subtasks = next, completedDates = nextDates))
+                                    } else {
+                                        val nextParentDone = when {
+                                            allDone -> true
+                                            !checked && task.completed -> false
+                                            else -> task.completed
+                                        }
+                                        updateTask(task.copy(subtasks = next, completed = nextParentDone))
+                                    }
                                 }
                             )
                             androidx.compose.foundation.text.BasicTextField(
@@ -661,8 +732,11 @@ fun TaskEditorSheet(
                     TextButton(onClick = { updateTask(task.copy(description = task.description + "==highlight==")) }) {
                         Text("H", color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
                     }
-                    IconButton(onClick = { toggleChecklistWithConversion() }) {
-                        Icon(Icons.Default.CheckBox, contentDescription = "Checklist", modifier = Modifier.size(20.dp))
+                    IconButton(onClick = {
+                        val prefix = if (task.description.isEmpty() || task.description.endsWith("\n")) "- [ ] " else "\n- [ ] "
+                        updateTask(task.copy(description = task.description + prefix))
+                    }) {
+                        Icon(Icons.Default.CheckBox, contentDescription = "Inline Checklist", modifier = Modifier.size(20.dp))
                     }
                     IconButton(onClick = { updateTask(task.copy(description = task.description + "\n• ")) }) {
                         Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Bullet", modifier = Modifier.size(20.dp))

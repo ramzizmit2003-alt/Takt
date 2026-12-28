@@ -66,14 +66,22 @@ class TaktWidgetProvider : AppWidgetProvider() {
             }
             ACTION_TOGGLE_TASK -> {
                 val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
+                val dayIso = intent.getStringExtra(EXTRA_DAY_ISO) ?: TaktDates.todayIso()
                 val state = repo.loadState()
                 var markedDone = false
                 val updated = state.copy(
                     tasks = state.tasks.map {
                         if (it.id == taskId) {
-                            val nextDone = !it.completed
-                            markedDone = nextDone
-                            it.copy(completed = nextDone)
+                            if (it.repeatRule != com.nexohub.takt.data.RepeatRule.NONE) {
+                                val wasDone = dayIso in it.completedDates
+                                markedDone = !wasDone
+                                val nextDates = if (wasDone) it.completedDates - dayIso else (it.completedDates + dayIso).distinct()
+                                it.copy(completedDates = nextDates)
+                            } else {
+                                val nextDone = !it.completed
+                                markedDone = nextDone
+                                it.copy(completed = nextDone)
+                            }
                         } else it
                     }
                 )
@@ -202,8 +210,8 @@ class TaktWidgetProvider : AppWidgetProvider() {
                 }
 
                 val dayTasks = state.tasks
-                    .filter { !it.wontDo && (it.dueDateIso == selectedIso || (selectedIso == todayIso && it.dueDateIso.isBlank())) }
-                    .sortedBy { it.completed }
+                    .filter { !it.wontDo && it.dueDateIso.isNotBlank() && TaktDates.taskOccursOnDate(it, selectedIso) }
+                    .sortedBy { TaktDates.isTaskDoneOnDate(it, selectedIso) }
                     .take(3)
 
                 val rowContainerIds = intArrayOf(R.id.widget_task_row_1, R.id.widget_task_row_2, R.id.widget_task_row_3)
@@ -240,10 +248,11 @@ class TaktWidgetProvider : AppWidgetProvider() {
                                 TaskPriority.LOW -> Color.rgb(59, 130, 246)
                                 TaskPriority.NONE -> Color.rgb(167, 139, 250)
                             }
-                            views.setTextViewText(chkId, if (t.completed) "☑" else "☐")
-                            views.setTextColor(chkId, if (t.completed) subColor else priColor)
+                            val isDoneDay = TaktDates.isTaskDoneOnDate(t, selectedIso)
+                            views.setTextViewText(chkId, if (isDoneDay) "☑" else "☐")
+                            views.setTextColor(chkId, if (isDoneDay) subColor else priColor)
                             views.setTextViewText(tid, t.title)
-                            views.setTextColor(tid, if (t.completed) subColor else textColor)
+                            views.setTextColor(tid, if (isDoneDay) subColor else textColor)
 
                             val timeLabel = when {
                                 t.startMinutes != null -> TaktDates.formatMinutes(t.startMinutes, is24h)
@@ -259,6 +268,7 @@ class TaktWidgetProvider : AppWidgetProvider() {
                             val toggleIntent = Intent(context, TaktWidgetProvider::class.java).apply {
                                 action = ACTION_TOGGLE_TASK
                                 putExtra(EXTRA_TASK_ID, t.id)
+                                putExtra(EXTRA_DAY_ISO, selectedIso)
                                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                             }
                             val togglePi = PendingIntent.getBroadcast(

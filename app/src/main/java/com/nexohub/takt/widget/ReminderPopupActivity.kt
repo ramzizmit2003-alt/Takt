@@ -106,7 +106,13 @@ class ReminderPopupActivity : ComponentActivity() {
             TaktTheme(ThemeMode.DARK) {
                 var showSnoozeGrid by remember { mutableStateOf(false) }
                 var subtasks by remember { mutableStateOf(initialTask?.subtasks.orEmpty()) }
+                var descriptionText by remember { mutableStateOf(initialTask?.description.orEmpty()) }
                 val visibleSubtasks = subtasks.filter { it.title.isNotBlank() }
+                val descLines = descriptionText.lines()
+                val inlineCheckIndices = descLines.mapIndexedNotNull { idx, raw ->
+                    val tr = raw.trimStart()
+                    if (tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ")) idx else null
+                }
                 val todayIso = remember { TaktDates.todayIso() }
 
                 Box(
@@ -177,8 +183,14 @@ class ReminderPopupActivity : ComponentActivity() {
                                     )
                                 }
 
-                                if (!isHabit && taskId != null && visibleSubtasks.isNotEmpty()) {
-                                    val doneCount = visibleSubtasks.count { it.completed }
+                                if (!isHabit && taskId != null && (visibleSubtasks.isNotEmpty() || inlineCheckIndices.isNotEmpty())) {
+                                    val subDone = visibleSubtasks.count { it.completed }
+                                    val inlineDone = inlineCheckIndices.count { idx ->
+                                        val tr = descLines[idx].trimStart()
+                                        tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
+                                    }
+                                    val totalItems = visibleSubtasks.size + inlineCheckIndices.size
+                                    val doneCount = subDone + inlineDone
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -188,7 +200,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            if (isAr) "القائمة الفرعية ($doneCount/${visibleSubtasks.size})" else "Checklist ($doneCount/${visibleSubtasks.size})",
+                                            if (isAr) "القائمة الفرعية ($doneCount/$totalItems)" else "Checklist ($doneCount/$totalItems)",
                                             color = TaktPurpleGlow,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -208,23 +220,25 @@ class ReminderPopupActivity : ComponentActivity() {
                                                     }
                                                     subtasks = nextSubs
                                                     val realSubs = nextSubs.filter { it.title.isNotBlank() }
-                                                    val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
+                                                    val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed } && inlineCheckIndices.isEmpty()
                                                     val cur = repo.loadState()
                                                     val nextTasks = cur.tasks.map { t ->
                                                         if (t.id == taskId) {
-                                                            val nextParentDone = when {
-                                                                allDone -> true
-                                                                !checked && t.completed -> false
-                                                                else -> t.completed
-                                                            }
-                                                            val nextDates = if (t.repeatRule != RepeatRule.NONE) {
-                                                                when {
+                                                            if (t.repeatRule != RepeatRule.NONE) {
+                                                                val nextDates = when {
                                                                     allDone -> (t.completedDates + todayIso).distinct()
                                                                     !checked -> t.completedDates - todayIso
                                                                     else -> t.completedDates
                                                                 }
-                                                            } else t.completedDates
-                                                            t.copy(subtasks = nextSubs, completed = nextParentDone, completedDates = nextDates)
+                                                                t.copy(subtasks = nextSubs, completedDates = nextDates)
+                                                            } else {
+                                                                val nextParentDone = when {
+                                                                    allDone -> true
+                                                                    !checked && t.completed -> false
+                                                                    else -> t.completed
+                                                                }
+                                                                t.copy(subtasks = nextSubs, completed = nextParentDone)
+                                                            }
                                                         } else t
                                                     }
                                                     repo.saveState(cur.copy(tasks = nextTasks))
@@ -268,16 +282,96 @@ class ReminderPopupActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
+                                            inlineCheckIndices.forEach { lineIdx ->
+                                                val tr = descLines[lineIdx].trimStart()
+                                                val isChecked = tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
+                                                val label = tr.drop(6)
+                                                val toggleInline: (Boolean) -> Unit = { nextChecked ->
+                                                    val mut = descLines.toMutableList()
+                                                    mut[lineIdx] = (if (nextChecked) "- [x] " else "- [ ] ") + label
+                                                    val nextDesc = mut.joinToString("\n")
+                                                    descriptionText = nextDesc
+                                                    val cur = repo.loadState()
+                                                    repo.saveState(
+                                                        cur.copy(
+                                                            tasks = cur.tasks.map { t ->
+                                                                if (t.id == taskId) t.copy(description = nextDesc) else t
+                                                            }
+                                                        )
+                                                    )
+                                                    TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { toggleInline(!isChecked) }
+                                                        .padding(vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Checkbox(
+                                                        checked = isChecked,
+                                                        onCheckedChange = toggleInline,
+                                                        colors = CheckboxDefaults.colors(
+                                                            checkedColor = TaktPurple,
+                                                            uncheckedColor = Color.LightGray.copy(alpha = 0.7f),
+                                                            checkmarkColor = Color.White
+                                                        ),
+                                                        modifier = Modifier.size(34.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        label,
+                                                        color = if (isChecked) Color.LightGray.copy(alpha = 0.6f) else Color.White,
+                                                        fontSize = 15.sp,
+                                                        lineHeight = 20.sp,
+                                                        textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (isHabit && habitId != null) {
+                                        Button(
+                                            onClick = {
+                                                val cur = repo.loadState()
+                                                repo.saveState(
+                                                    cur.copy(
+                                                        habits = cur.habits.map { h ->
+                                                            if (h.id == habitId) {
+                                                                h.copy(
+                                                                    skippedDates = (h.skippedDates + todayIso).distinct(),
+                                                                    completedDates = h.completedDates - todayIso
+                                                                )
+                                                            } else h
+                                                        }
+                                                    )
+                                                )
+                                                nm.cancel(notifId)
+                                                TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
+                                                Toast.makeText(
+                                                    this@ReminderPopupActivity,
+                                                    if (isAr) "تم تخطي اليوم (الستريك محفوظ)" else "Skipped (streak preserved)",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                finish()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                                            modifier = Modifier.weight(0.9f).height(58.dp),
+                                            shape = RoundedCornerShape(16.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) { Text(if (isAr) "تخطي" else "Skip", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                                    }
                                     Button(
                                         onClick = { showSnoozeGrid = true },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2640)),
                                         modifier = Modifier.weight(1f).height(58.dp),
-                                        shape = RoundedCornerShape(16.dp)
+                                        shape = RoundedCornerShape(16.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp)
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                                     Button(
                                         onClick = {
@@ -299,10 +393,11 @@ class ReminderPopupActivity : ComponentActivity() {
                                                     cur.copy(
                                                         tasks = cur.tasks.map {
                                                             if (it.id == taskId) {
-                                                                val nextDates = if (it.repeatRule != RepeatRule.NONE) {
-                                                                    (it.completedDates + todayIso).distinct()
-                                                                } else it.completedDates
-                                                                it.copy(completed = true, completedDates = nextDates)
+                                                                if (it.repeatRule != RepeatRule.NONE) {
+                                                                    it.copy(completedDates = (it.completedDates + todayIso).distinct())
+                                                                } else {
+                                                                    it.copy(completed = true)
+                                                                }
                                                             } else it
                                                         }
                                                     )
@@ -315,7 +410,8 @@ class ReminderPopupActivity : ComponentActivity() {
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
                                         modifier = Modifier.weight(1f).height(58.dp),
-                                        shape = RoundedCornerShape(16.dp)
+                                        shape = RoundedCornerShape(16.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp)
                                     ) { Text(if (isAr) "إتمام" else "Complete", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                                 }
                             } else {

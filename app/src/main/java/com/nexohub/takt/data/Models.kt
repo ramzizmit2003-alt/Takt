@@ -615,6 +615,36 @@ object TaktDates {
         }
     }
 
+    fun isTaskDoneOnDate(task: TaskItem, dateIso: String): Boolean =
+        if (task.repeatRule == RepeatRule.NONE) task.completed
+        else dateIso in task.completedDates
+
+    fun computeStreakForHabit(habit: HabitItem): Int {
+        if (habit.completedDates.isEmpty()) return 0
+        val doneSet = habit.completedDates.toSet()
+        val skipSet = habit.skippedDates.toSet()
+        var streak = 0
+        val cursor = todayCalendar()
+        val todayStr = toIso(cursor)
+        if (!doneSet.contains(todayStr) && !skipSet.contains(todayStr)) {
+            cursor.add(Calendar.DAY_OF_MONTH, -1)
+        }
+        var guard = 0
+        while (guard < 3650) {
+            val iso = toIso(cursor)
+            if (habit.startDateIso.isNotBlank() && iso < habit.startDateIso) break
+            when {
+                doneSet.contains(iso) -> streak++
+                skipSet.contains(iso) -> { /* skip preserves streak */ }
+                !habitOccursOnDate(habit, iso) -> { /* off/rest day preserves streak */ }
+                else -> break
+            }
+            cursor.add(Calendar.DAY_OF_MONTH, -1)
+            guard++
+        }
+        return streak
+    }
+
     fun computeStreak(completedDates: List<String>, skippedDates: List<String> = emptyList()): Int {
         if (completedDates.isEmpty()) return 0
         val doneSet = completedDates.toSet()

@@ -812,7 +812,7 @@ fun TaktApp(
                                             leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
                                             text = { Text("Done") },
                                             onClick = {
-                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) it.copy(completed = true, completedDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + todayIso).distinct() else it.completedDates) else it }))
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) { if (it.repeatRule != RepeatRule.NONE) it.copy(completedDates = (it.completedDates + todayIso).distinct()) else it.copy(completed = true) } else it }))
                                                 selectedIds = emptySet(); showMultiMoreMenu = false
                                             }
                                         )
@@ -1086,7 +1086,7 @@ fun TaktApp(
                                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             val inMulti = selectedIds.isNotEmpty()
                                             val cbShape = if (inMulti) CircleShape else RoundedCornerShape(5.dp)
-                                            val cbFilled = if (inMulti) isSel else t.completed
+                                            val cbFilled = if (inMulti) isSel else TaktDates.isTaskDoneOnDate(t, todayIso)
                                             val cbBorder = if (cbFilled) TaktPurple else pColor
                                             Box(
                                                 modifier = Modifier
@@ -1102,11 +1102,13 @@ fun TaktApp(
                                                             playSoundTone(state.settings.soundTone, gentle = true)
                                                             persist(state.copy(tasks = state.tasks.map {
     if (it.id == t.id) {
-        val nextDone = !it.completed
-        val nextDates = if (it.repeatRule != RepeatRule.NONE) {
-            if (nextDone) (it.completedDates + todayIso).distinct() else it.completedDates - todayIso
-        } else it.completedDates
-        it.copy(completed = nextDone, completedDates = nextDates)
+        if (it.repeatRule != RepeatRule.NONE) {
+            val wasDone = todayIso in it.completedDates
+            val nextDates = if (wasDone) it.completedDates - todayIso else (it.completedDates + todayIso).distinct()
+            it.copy(completedDates = nextDates)
+        } else {
+            it.copy(completed = !it.completed)
+        }
     } else it
 }))
                                                         }
@@ -1126,7 +1128,7 @@ fun TaktApp(
                                                         t.title,
                                                         fontSize = (15f * state.settings.fontSizeScale).sp,
                                                         fontWeight = FontWeight.Medium,
-                                                        textDecoration = if (t.completed && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                                        textDecoration = if (TaktDates.isTaskDoneOnDate(t, todayIso) && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -1790,11 +1792,13 @@ fun TaktApp(
                             onToggleTask = { t ->
                                 persist(state.copy(tasks = state.tasks.map {
     if (it.id == t.id) {
-        val nextDone = !it.completed
-        val nextDates = if (it.repeatRule != RepeatRule.NONE) {
-            if (nextDone) (it.completedDates + todayIso).distinct() else it.completedDates - todayIso
-        } else it.completedDates
-        it.copy(completed = nextDone, completedDates = nextDates)
+        if (it.repeatRule != RepeatRule.NONE) {
+            val wasDone = todayIso in it.completedDates
+            val nextDates = if (wasDone) it.completedDates - todayIso else (it.completedDates + todayIso).distinct()
+            it.copy(completedDates = nextDates)
+        } else {
+            it.copy(completed = !it.completed)
+        }
     } else it
 }))
                             },
@@ -2518,7 +2522,7 @@ fun TaktApp(
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
                                     Button(
                                         onClick = {
-                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) it.copy(completed = true, completedDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + todayIso).distinct() else it.completedDates) else it }))
+                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) { if (it.repeatRule != RepeatRule.NONE) it.copy(completedDates = (it.completedDates + todayIso).distinct()) else it.copy(completed = true) } else it }))
                                             reminderPopupTask = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),

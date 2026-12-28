@@ -126,8 +126,11 @@ class TaskReminderReceiver : BroadcastReceiver() {
                     tasks = state.tasks.map {
                         if (it.id == taskId) {
                             val today = TaktDates.todayIso()
-                            val nextDates = if (it.repeatRule != RepeatRule.NONE) (it.completedDates + today).distinct() else it.completedDates
-                            it.copy(completed = true, completedDates = nextDates)
+                            if (it.repeatRule != RepeatRule.NONE) {
+                                it.copy(completedDates = (it.completedDates + today).distinct())
+                            } else {
+                                it.copy(completed = true)
+                            }
                         } else it
                     }
                 )

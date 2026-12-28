@@ -380,6 +380,37 @@ fun HabitsScreen(
 
                                             Spacer(Modifier.width(10.dp))
 
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(
+                                                        if (skippedToday) Color(0xFF64748B).copy(alpha = 0.35f)
+                                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                                    )
+                                                    .clickable {
+                                                        val nextSkipped = if (skippedToday) {
+                                                            habit.skippedDates - selectedDateIso
+                                                        } else {
+                                                            (habit.skippedDates + selectedDateIso).distinct()
+                                                        }
+                                                        val nextCompleted = if (!skippedToday) {
+                                                            habit.completedDates - selectedDateIso
+                                                        } else habit.completedDates
+                                                        onSaveHabit(habit.copy(skippedDates = nextSkipped, completedDates = nextCompleted))
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    if (skippedToday) (if (isAr) "متخطى" else "Skipped")
+                                                    else (if (isAr) "تخطي" else "Skip"),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (skippedToday) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            Spacer(Modifier.width(8.dp))
+
                                             Text(
                                                 progressLabel,
                                                 fontSize = 12.sp,
@@ -595,7 +626,7 @@ private fun HabitAchievedDialog(
     onDismiss: () -> Unit
 ) {
     val totalCheckins = habit.completedDates.distinct().size
-    val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
+    val streak = TaktDates.computeStreakForHabit(habit)
     val bestStreak = computeBestStreak(habit.completedDates, habit.skippedDates).coerceAtLeast(streak)
     val accent = parseHexColor(habit.monogramColorHex)
 
@@ -743,7 +774,7 @@ private fun HabitDetailsFullScreen(
         } else daysInMonth
     }
     val monthlyRate = if (todayDayOfMonth > 0) ((monthlyCheckins * 100f) / todayDayOfMonth).toInt().coerceIn(0, 100) else 0
-    val streak = TaktDates.computeStreak(habit.completedDates, habit.skippedDates)
+    val streak = TaktDates.computeStreakForHabit(habit)
     val bestStreak = computeBestStreak(habit.completedDates, habit.skippedDates).coerceAtLeast(streak)
     val monthLogs = habit.logs.filter { it.dateIso.startsWith(monthPrefix) }.sortedByDescending { it.dateIso }
     val skippedSelected = selectedDateIso in skippedSet
