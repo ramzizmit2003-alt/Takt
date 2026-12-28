@@ -296,7 +296,7 @@ fun TaktApp(
             }
             activeListFilter != null -> state.tasks.filter { it.listName == activeListFilter && !it.wontDo }
             activeTagFilter != null -> state.tasks.filter { activeTagFilter in it.tags && !it.wontDo }
-            activeSmartList == SmartListType.TODAY -> state.tasks.filter { !it.wontDo && (it.dueDateIso.isBlank() || it.dueDateIso <= todayIso) }
+            activeSmartList == SmartListType.TODAY -> state.tasks.filter { !it.wontDo && it.dueDateIso.isNotBlank() && (it.dueDateIso <= todayIso || TaktDates.taskOccursOnDate(it, todayIso)) }
             activeSmartList == SmartListType.TOMORROW -> state.tasks.filter { !it.wontDo && it.dueDateIso == tomorrowIso }
             activeSmartList == SmartListType.NEXT_7_DAYS -> state.tasks.filter { !it.wontDo && it.dueDateIso in next7Set }
             activeSmartList == SmartListType.WONT_DO -> state.tasks.filter { it.wontDo }

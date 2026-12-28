@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -347,7 +348,7 @@ fun HabitsScreen(
                                                 when {
                                                     doneToday -> Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(20.dp))
                                                     skippedToday -> Text("–", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                                    habit.customImageUri.isNotBlank() -> Icon(Icons.Default.Image, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                                                    habit.customImageUri.isNotBlank() -> HabitAvatarImage(habit.customImageUri, Modifier.fillMaxSize())
                                                     habit.monogramLetter.isNotBlank() -> Text(habit.monogramLetter.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                                     else -> Text(habit.icon, fontSize = 19.sp)
                                                 }
@@ -1354,7 +1355,8 @@ private fun HabitCreatorWizardDialog(
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            customUri = uri.toString()
+            val savedPath = saveHabitImageLocally(ctx, uri)
+            customUri = savedPath ?: uri.toString()
             monogram = ""
         }
     }
@@ -1443,7 +1445,7 @@ private fun HabitCreatorWizardDialog(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     when {
-                                        customUri.isNotBlank() -> Icon(Icons.Default.Image, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                                        customUri.isNotBlank() -> HabitAvatarImage(customUri, Modifier.fillMaxSize())
                                         monogram.isNotBlank() -> Text(monogram.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 32.sp)
                                         else -> Text(icon, fontSize = 34.sp)
                                     }
@@ -2440,4 +2442,66 @@ private fun HabitStartDateDialog(
             }
         }
     )
+}
+
+
+private fun saveHabitImageLocally(context: android.content.Context, sourceUri: Uri): String? {
+    return runCatching {
+        val rawBytes = context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+            ?: return@runCatching null
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+            ?: return@runCatching null
+        val maxDim = 256
+        val scale = minOf(
+            maxDim.toFloat() / decoded.width.coerceAtLeast(1),
+            maxDim.toFloat() / decoded.height.coerceAtLeast(1),
+            1f
+        )
+        val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+        val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+        val resized = if (w != decoded.width || h != decoded.height) {
+            android.graphics.Bitmap.createScaledBitmap(decoded, w, h, true)
+        } else decoded
+        val dir = java.io.File(context.filesDir, "habit_icons").apply { mkdirs() }
+        val dest = java.io.File(dir, "habit_${java.util.UUID.randomUUID()}.jpg")
+        java.io.FileOutputStream(dest).use { out ->
+            resized.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        dest.absolutePath
+    }.getOrNull()
+}
+
+@Composable
+private fun HabitAvatarImage(imagePathOrUri: String, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val bitmapState = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        key1 = imagePathOrUri
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val bmp = if (imagePathOrUri.startsWith("content://") || imagePathOrUri.startsWith("file://")) {
+                    val uri = Uri.parse(imagePathOrUri)
+                    ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream)
+                    }
+                } else {
+                    val f = java.io.File(imagePathOrUri)
+                    if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else null
+                }
+                bmp?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bmp = bitmapState.value
+    if (bmp != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bmp,
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = modifier.clip(CircleShape)
+        )
+    } else {
+        Icon(Icons.Default.Image, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+    }
 }

@@ -65,6 +65,14 @@ private fun calPriorityColor(p: TaskPriority): Color = when (p) {
     TaskPriority.NONE -> TaktPurple
 }
 
+private fun calDesaturated(base: Color, factor: Float = 0.72f, alpha: Float = 0.55f): Color {
+    val gray = 0.299f * base.red + 0.587f * base.green + 0.114f * base.blue
+    val r = base.red + (gray - base.red) * factor
+    val g = base.green + (gray - base.green) * factor
+    val b = base.blue + (gray - base.blue) * factor
+    return Color(red = r, green = g, blue = b, alpha = alpha)
+}
+
 private fun dynamicListHeaderLabel(selectedIso: String, todayIso: String, isAr: Boolean): String {
     val diff = TaktDates.daysUntil(selectedIso) ?: 0
     val cal = TaktDates.fromIso(selectedIso) ?: TaktDates.todayCalendar()
@@ -622,7 +630,7 @@ fun WeekCalendarScreen(
                                                         .fillMaxWidth()
                                                         .padding(top = 2.dp)
                                                         .clip(RoundedCornerShape(4.dp))
-                                                        .background(calPriorityColor(dt.priority))
+                                                        .background(if (if (dt.repeatRule == RepeatRule.NONE) dt.completed else iso in dt.completedDates) calDesaturated(calPriorityColor(dt.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(dt.priority))
                                                         .clickable { onEditTask(dt) }
                                                         .padding(horizontal = 3.dp, vertical = 1.dp)
                                                 )
@@ -852,7 +860,7 @@ fun WeekCalendarScreen(
                                                     .fillMaxWidth()
                                                     .onGloballyPositioned { coords -> pillRootOrigin = coords.positionInRoot() }
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(calPriorityColor(t.priority))
+                                                    .background(if (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) calDesaturated(calPriorityColor(t.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(t.priority))
                                                     .pointerInput(t.id) {
                                                         val touchSlop = viewConfiguration.touchSlop
                                                         val longPressMs = viewConfiguration.longPressTimeoutMillis
@@ -1242,14 +1250,16 @@ fun WeekCalendarScreen(
                                                             .fillMaxSize()
                                                             .clip(RoundedCornerShape(6.dp))
                                                             .background(
-                                                                calPriorityColor(t.priority).copy(
-                                                                    alpha = when {
-                                                                        (if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates) -> 0.4f
-                                                                        isEditing || isSelected -> 1f
-                                                                        iso < todayIso -> 0.56f
-                                                                        else -> 0.92f
+                                                                run {
+                                                                    val doneNow = if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates
+                                                                    val baseCol = calPriorityColor(t.priority)
+                                                                    when {
+                                                                        doneNow -> calDesaturated(baseCol, factor = 0.78f, alpha = 0.48f)
+                                                                        isEditing || isSelected -> baseCol.copy(alpha = 1f)
+                                                                        iso < todayIso -> calDesaturated(baseCol, factor = 0.35f, alpha = 0.60f)
+                                                                        else -> baseCol.copy(alpha = 0.92f)
                                                                     }
-                                                                )
+                                                                }
                                                             )
                                                             .then(
                                                                 if (isSelected || isEditing) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
@@ -1361,9 +1371,10 @@ fun WeekCalendarScreen(
                                                     ) {
                                                         Column {
                                                             val allowWrap = dur >= 120 && segW >= 42.dp
+                                                            val isDoneBlock = if (t.repeatRule == RepeatRule.NONE) t.completed else iso in t.completedDates
                                                             Text(
                                                                 t.title,
-                                                                color = Color.White,
+                                                                color = if (isDoneBlock) Color.White.copy(alpha = 0.58f) else Color.White,
                                                                 fontSize = 9.5.sp,
                                                                 lineHeight = 11.sp,
                                                                 fontWeight = FontWeight.SemiBold,
