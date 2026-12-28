@@ -154,6 +154,7 @@ fun WeekCalendarScreen(
     // Live drag / resize state for existing tasks
     var activeEditTaskId by remember { mutableStateOf<String?>(null) }
     var activeEditOriginIso by remember { mutableStateOf<String?>(null) }
+    var activeEditHostCol by remember { mutableIntStateOf(-1) }
     var editDraftDateIso by remember { mutableStateOf("") }
     var editDraftStartMin by remember { mutableIntStateOf(0) }
     var editDraftDurationMin by remember { mutableIntStateOf(60) }
@@ -1204,11 +1205,8 @@ fun WeekCalendarScreen(
                                         .padding(start = timeAxisWidth)
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
-                                        val originInWeek = activeEditOriginIso != null && activeEditOriginIso in visibleDays
                                         val timed = filteredTasks.filter {
-                                            val isDraggedHere = activeEditTaskId == it.id && (
-                                                activeEditOriginIso == iso || (!originInWeek && colIdx == 0)
-                                            )
+                                            val isDraggedHere = activeEditTaskId == it.id && activeEditHostCol == colIdx
                                             (TaktDates.taskOccursOnDate(it, iso) || isDraggedHere) &&
                                                 !it.isAllDay && it.startMinutes != null
                                         }
@@ -1216,7 +1214,7 @@ fun WeekCalendarScreen(
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
                                             val totalColW = maxWidth
                                             timed.forEach { t ->
-                                                val isEditing = activeEditTaskId == t.id && (activeEditOriginIso == null || activeEditOriginIso == iso || (activeEditOriginIso !in visibleDays && colIdx == 0))
+                                                val isEditing = activeEditTaskId == t.id && (activeEditHostCol == colIdx || (activeEditHostCol < 0 && (activeEditOriginIso == null || activeEditOriginIso == iso)))
                                                 val isSelected = selectedTaskId == t.id && (selectedTaskDateIso == null || selectedTaskDateIso == iso)
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
                                                 val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
@@ -1296,6 +1294,7 @@ fun WeekCalendarScreen(
                                                                             selectedTaskDateIso = iso
                                                                             activeEditTaskId = t.id
                                                                             activeEditOriginIso = iso
+                                                                            activeEditHostCol = colIdx
                                                                             editDraftDateIso = iso
                                                                             editDraftStartMin = t.startMinutes ?: 0
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
@@ -1349,6 +1348,8 @@ fun WeekCalendarScreen(
                                                                             fDur = editDraftDurationMin
                                                                         } finally {
                                                                             activeEditTaskId = null
+                                                                            activeEditHostCol = -1
+                                                                            activeEditOriginIso = null
                                                                         }
                                                                         if (moved) {
                                                                             commitTimeEdit(t, fDate, fStart, fDur)
