@@ -42,7 +42,12 @@ class TaktRepository(private val context: Context) {
                 taskMap[inc.id] = inc
                 addedTasks++
             } else {
+                val keepExistingSubs = inc.subtasks.isEmpty() && existing.subtasks.isNotEmpty()
+                val keepExistingDesc = inc.description.isBlank() && existing.description.isNotBlank()
                 taskMap[inc.id] = inc.copy(
+                    description = if (keepExistingDesc) existing.description else inc.description,
+                    isChecklistMode = if (keepExistingSubs) existing.isChecklistMode else (inc.isChecklistMode || existing.isChecklistMode),
+                    subtasks = if (keepExistingSubs) existing.subtasks else inc.subtasks,
                     tags = (existing.tags + inc.tags).distinct(),
                     completedDates = (existing.completedDates + inc.completedDates).distinct(),
                     excludedDates = (existing.excludedDates + inc.excludedDates).distinct(),

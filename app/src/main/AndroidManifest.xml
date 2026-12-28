@@ -50,6 +50,14 @@
             android:windowSoftInputMode="stateVisible|adjustResize" />
 
         <activity
+            android:name=".widget.TaskEditorOverlayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Takt.Overlay"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".widget.WidgetConfigActivity"
             android:exported="true"
             android:theme="@style/Theme.Takt">

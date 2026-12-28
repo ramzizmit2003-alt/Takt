@@ -261,11 +261,22 @@ class TaktWidgetProvider : AppWidgetProvider() {
                                 putExtra(EXTRA_TASK_ID, t.id)
                                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                             }
-                            val tpi = PendingIntent.getBroadcast(
+                            val togglePi = PendingIntent.getBroadcast(
                                 context, widgetId * 100 + i + 10, toggleIntent,
                                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                             )
-                            views.setOnClickPendingIntent(cid, tpi)
+                            val editIntent = Intent(context, TaskEditorOverlayActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                putExtra(EXTRA_TASK_ID, t.id)
+                            }
+                            val editPi = PendingIntent.getActivity(
+                                context, widgetId * 100 + i + 40, editIntent,
+                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                            )
+                            views.setOnClickPendingIntent(chkId, togglePi)
+                            views.setOnClickPendingIntent(tid, editPi)
+                            views.setOnClickPendingIntent(timeId, editPi)
+                            views.setOnClickPendingIntent(cid, editPi)
                         } else {
                             views.setViewVisibility(cid, View.GONE)
                         }

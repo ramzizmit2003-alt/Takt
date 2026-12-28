@@ -433,7 +433,22 @@ fun TaskEditorSheet(
                                     val next = task.subtasks.map {
                                         if (it.id == st.id) it.copy(completed = checked) else it
                                     }
-                                    updateTask(task.copy(subtasks = next))
+                                    val realSubs = next.filter { it.title.isNotBlank() }
+                                    val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
+                                    val today = TaktDates.todayIso()
+                                    val nextParentDone = when {
+                                        allDone -> true
+                                        !checked && task.completed -> false
+                                        else -> task.completed
+                                    }
+                                    val nextDates = if (task.repeatRule != RepeatRule.NONE) {
+                                        when {
+                                            allDone -> (task.completedDates + today).distinct()
+                                            !checked -> task.completedDates - today
+                                            else -> task.completedDates
+                                        }
+                                    } else task.completedDates
+                                    updateTask(task.copy(subtasks = next, completed = nextParentDone, completedDates = nextDates))
                                 }
                             )
                             androidx.compose.foundation.text.BasicTextField(
