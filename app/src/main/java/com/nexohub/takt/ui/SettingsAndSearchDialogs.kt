@@ -42,10 +42,19 @@ import com.nexohub.takt.ui.theme.TaktPurpleGlow
 @Composable
 fun SettingsDialog(
     state: TaktState,
+    cloudSession: SupabaseSession = SupabaseSession(),
+    cloudBusy: Boolean = false,
+    cloudStatusMsg: String = "",
+    cloudStatusIsError: Boolean = false,
     onUpdateSettings: (TaktSettings) -> Unit,
     onUpdateUser: (UserProfile) -> Unit,
     onExportJson: () -> Unit,
-    onImportJson: (String) -> Unit,
+    onImportJson: (String) -> String?,
+    onGoogleSignIn: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
+    onToggleAutoSync: (Boolean) -> Unit = {},
+    onCloudBackupNow: () -> Unit = {},
+    onCloudRestoreMerge: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val s = state.settings
@@ -95,9 +104,14 @@ fun SettingsDialog(
                     throw IllegalArgumentException("Invalid JSON format")
                 }
                 lastImportedFile = displayName
-                onImportJson(content)
-                importIsError = false
-                importStatus = if (isAr) "تم استيراد الملف بنجاح: $displayName" else "Imported successfully: $displayName"
+                val summary = onImportJson(content)
+                if (summary != null) {
+                    importIsError = false
+                    importStatus = "$summary ($displayName)"
+                } else {
+                    importIsError = true
+                    importStatus = if (isAr) "فشل دمج الملف: JSON غير صالح" else "Merge failed: invalid JSON"
+                }
             }.onFailure { err ->
                 importIsError = true
                 importStatus = if (isAr) "فشل قراءة الملف: ${err.message ?: "ملف غير صالح"}" else "Import failed: ${err.message ?: "Invalid JSON file"}"
@@ -557,6 +571,122 @@ fun SettingsDialog(
                             StatCard(if (isAr) "تركيز اليوم" else "Focus Today", "${state.focusMinutesToday}m", Modifier.weight(1f))
                             StatCard(if (isAr) "عادات الأسبوع" else "Habits (Wk)", "$habitDoneWeek", Modifier.weight(1f))
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.CloudSync, null, tint = TaktPurple)
+                                    Text(
+                                        if (isAr) "النسخ السحابي (Supabase)" else "Nexo Hub Cloud (Supabase)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                if (!cloudSession.isSignedIn) {
+                                    Text(
+                                        if (isAr) "سجّل الدخول بحساب Google لمزامنة مهامك وعاداتك تلقائياً واستعادتها على أي جهاز."
+                                        else "Sign in with Google to auto-sync and restore your tasks & habits across devices.",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = onGoogleSignIn,
+                                        colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                                    ) {
+                                        Icon(Icons.Default.AccountCircle, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (isAr) "تسجيل الدخول بـ Google" else "Sign in with Google", color = Color.White)
+                                    }
+                                } else {
+                                    Text(
+                                        cloudSession.email,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TaktPurpleGlow
+                                    )
+                                    val lastSyncLabel = if (cloudSession.lastSyncAtMs > 0L) {
+                                        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                                            .format(java.util.Date(cloudSession.lastSyncAtMs))
+                                    } else {
+                                        if (isAr) "لم تتم المزامنة بعد" else "Not synced yet"
+                                    }
+                                    Text(
+                                        (if (isAr) "آخر مزامنة: " else "Last sync: ") + lastSyncLabel,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isAr) "مزامنة تلقائية عند الحفظ" else "Auto-sync on changes",
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Switch(
+                                            checked = cloudSession.autoSync,
+                                            onCheckedChange = onToggleAutoSync
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = onCloudBackupNow,
+                                            enabled = !cloudBusy,
+                                            colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (isAr) "رفع الآن" else "Backup Now", fontSize = 12.sp, color = Color.White)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onCloudRestoreMerge,
+                                            enabled = !cloudBusy,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (isAr) "استعادة ودمج" else "Restore Merge", fontSize = 12.sp)
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = onGoogleSignOut,
+                                        enabled = !cloudBusy,
+                                        modifier = Modifier.align(Alignment.End)
+                                    ) {
+                                        Text(if (isAr) "تسجيل الخروج" else "Sign Out", color = Color(0xFFEF4444), fontSize = 12.sp)
+                                    }
+                                }
+                                if (cloudBusy) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = TaktPurple)
+                                }
+                                if (cloudStatusMsg.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (cloudStatusIsError) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFF10B981).copy(alpha = 0.16f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = cloudStatusMsg,
+                                            color = if (cloudStatusIsError) Color(0xFFEF4444) else Color(0xFF10B981),
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         var nameInput by remember { mutableStateOf(state.user.displayName) }
                         var emailInput by remember { mutableStateOf(state.user.email) }
@@ -590,13 +720,13 @@ fun SettingsDialog(
                             ) {
                                 Icon(Icons.Default.UploadFile, null, tint = TaktPurple, modifier = Modifier.size(42.dp))
                                 Text(
-                                    if (isAr) "استيراد نسخة احتياطية JSON" else "Import Takt JSON Backup",
+                                    if (isAr) "استيراد ودمج نسخة JSON" else "Import & Merge JSON Backup",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    if (isAr) "اختر ملف .json من ذاكرة الهاتف بدون الحاجة للنسخ واللصق، حتى للملفات الكبيرة جداً."
-                                    else "Pick a .json file directly from your phone storage—no copy/paste needed, even for large backups.",
+                                    if (isAr) "سيتم دمج كل ما في ملف النسخة الاحتياطية مع بياناتك الحالية بدون حذف أو استبدال أي شيء."
+                                    else "All items from the backup file will be merged into your existing data without overwriting anything.",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -649,9 +779,14 @@ fun SettingsDialog(
                                 onClick = {
                                     val raw = importText.trim()
                                     if (raw.startsWith("{")) {
-                                        onImportJson(raw)
-                                        importIsError = false
-                                        importStatus = if (isAr) "تم الاستيراد من النص بنجاح" else "Imported from pasted text"
+                                        val summary = onImportJson(raw)
+                                        if (summary != null) {
+                                            importIsError = false
+                                            importStatus = summary
+                                        } else {
+                                            importIsError = true
+                                            importStatus = if (isAr) "النص غير صالح كـ JSON" else "Invalid JSON text"
+                                        }
                                         importText = ""
                                     } else {
                                         importIsError = true

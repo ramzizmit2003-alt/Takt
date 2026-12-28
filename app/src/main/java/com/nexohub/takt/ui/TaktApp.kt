@@ -73,6 +73,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun TaktApp(
     repo: TaktRepository,
+    supabase: SupabaseAuthAndSync? = null,
+    authVersion: Int = 0,
     openQuickAddInitially: Boolean = false,
     requestedTab: AppTab? = null,
     onConsumeQuickAdd: () -> Unit = {},
@@ -84,6 +86,47 @@ fun TaktApp(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var state by remember { mutableStateOf(repo.loadState()) }
+    var cloudSession by remember { mutableStateOf(supabase?.loadSession() ?: SupabaseSession()) }
+    var syncRevision by remember { mutableIntStateOf(0) }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var cloudStatusMsg by remember { mutableStateOf("") }
+    var cloudStatusIsError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(authVersion) {
+        if (supabase != null) {
+            val fresh = supabase.loadSession()
+            cloudSession = fresh
+            if (fresh.isSignedIn) {
+                val updatedUser = UserProfile(
+                    signedIn = true,
+                    displayName = fresh.displayName,
+                    email = fresh.email
+                )
+                if (state.user != updatedUser) {
+                    state = state.copy(user = updatedUser)
+                    repo.saveState(state)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(syncRevision, cloudSession.isSignedIn, cloudSession.autoSync) {
+        if (supabase != null && syncRevision > 0 && cloudSession.isSignedIn && cloudSession.autoSync) {
+            kotlinx.coroutines.delay(3500L)
+            val payload = repo.exportJson(state)
+            when (val res = supabase.uploadBackup(payload)) {
+                is CloudResult.Ok -> {
+                    cloudSession = supabase.loadSession()
+                    cloudStatusIsError = false
+                    cloudStatusMsg = if (state.settings.language == "ar") "تمت المزامنة تلقائياً" else "Auto-synced"
+                }
+                is CloudResult.Err -> {
+                    cloudStatusIsError = true
+                    cloudStatusMsg = res.message
+                }
+            }
+        }
+    }
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
@@ -180,6 +223,7 @@ fun TaktApp(
         if (next.habits !== prevHabits) {
             TaskReminderScheduler.syncHabits(ctx, prevHabits, next.habits)
         }
+        syncRevision++
         onStateSaved()
     }
 
@@ -1817,10 +1861,114 @@ fun TaktApp(
         if (showSettings) {
             SettingsDialog(
                 state = state,
+                cloudSession = cloudSession,
+                cloudBusy = cloudBusy,
+                cloudStatusMsg = cloudStatusMsg,
+                cloudStatusIsError = cloudStatusIsError,
                 onUpdateSettings = { persist(state.copy(settings = it)) },
                 onUpdateUser = { persist(state.copy(user = it)) },
                 onExportJson = { sharePlainText(ctx, "Takt Backup JSON", repo.exportJson(state)) },
-                onImportJson = { raw -> repo.importJson(raw)?.let { state = it; onStateSaved() } },
+                onImportJson = { raw ->
+                    val mergedRes = repo.importJsonMerged(state, raw)
+                    if (mergedRes != null) {
+                        state = mergedRes.state
+                        syncRevision++
+                        onStateSaved()
+                        if (isAr) {
+                            "تم الدمج بنجاح (+${mergedRes.addedTasks} مهمة، +${mergedRes.addedHabits} عادة، +${mergedRes.addedLists} قائمة، +${mergedRes.addedTags} وسم)"
+                        } else {
+                            "Merged (+${mergedRes.addedTasks} tasks, +${mergedRes.addedHabits} habits, +${mergedRes.addedLists} lists, +${mergedRes.addedTags} tags)"
+                        }
+                    } else null
+                },
+                onGoogleSignIn = {
+                    if (supabase != null) {
+                        val launched = supabase.launchGoogleSignIn(ctx)
+                        if (!launched) {
+                            cloudStatusIsError = true
+                            cloudStatusMsg = if (isAr) "تعذر فتح المتصفح لتسجيل الدخول" else "Could not open browser for sign-in"
+                        }
+                    }
+                },
+                onGoogleSignOut = {
+                    if (supabase != null) {
+                        scope.launch {
+                            cloudBusy = true
+                            supabase.signOut()
+                            cloudSession = supabase.loadSession()
+                            state = state.copy(user = UserProfile())
+                            repo.saveState(state)
+                            cloudBusy = false
+                            cloudStatusIsError = false
+                            cloudStatusMsg = if (isAr) "تم تسجيل الخروج" else "Signed out"
+                        }
+                    }
+                },
+                onToggleAutoSync = { enabled ->
+                    if (supabase != null) {
+                        supabase.setAutoSync(enabled)
+                        cloudSession = supabase.loadSession()
+                    }
+                },
+                onCloudBackupNow = {
+                    if (supabase != null && cloudSession.isSignedIn) {
+                        scope.launch {
+                            cloudBusy = true
+                            cloudStatusMsg = ""
+                            val payload = repo.exportJson(state)
+                            when (val res = supabase.uploadBackup(payload)) {
+                                is CloudResult.Ok -> {
+                                    cloudSession = supabase.loadSession()
+                                    cloudStatusIsError = false
+                                    cloudStatusMsg = if (isAr) "تم حفظ النسخة في السحابة بنجاح" else "Cloud backup saved"
+                                }
+                                is CloudResult.Err -> {
+                                    cloudStatusIsError = true
+                                    cloudStatusMsg = res.message
+                                }
+                            }
+                            cloudBusy = false
+                        }
+                    }
+                },
+                onCloudRestoreMerge = {
+                    if (supabase != null && cloudSession.isSignedIn) {
+                        scope.launch {
+                            cloudBusy = true
+                            cloudStatusMsg = ""
+                            when (val res = supabase.downloadBackup()) {
+                                is CloudResult.Ok -> {
+                                    val pair = res.value
+                                    if (pair == null) {
+                                        cloudStatusIsError = false
+                                        cloudStatusMsg = if (isAr) "لا توجد نسخة محفوظة في السحابة بعد" else "No cloud backup found yet"
+                                    } else {
+                                        val mergedRes = repo.importJsonMerged(state, pair.first)
+                                        if (mergedRes != null) {
+                                            state = mergedRes.state
+                                            onStateSaved()
+                                            cloudSession = supabase.loadSession()
+                                            cloudStatusIsError = false
+                                            cloudStatusMsg = if (isAr) {
+                                                "تمت الاستعادة والدمج (+${mergedRes.addedTasks} مهمة، +${mergedRes.addedHabits} عادة)"
+                                            } else {
+                                                "Restored & merged (+${mergedRes.addedTasks} tasks, +${mergedRes.addedHabits} habits)"
+                                            }
+                                        } else {
+                                            cloudStatusIsError = true
+                                            cloudStatusMsg = if (isAr) "بيانات النسخة السحابية غير صالحة" else "Invalid cloud backup JSON"
+                                        }
+                                    }
+                                }
+                                is CloudResult.Err -> {
+                                    cloudStatusIsError = true
+                                    cloudStatusMsg = res.message
+                                }
+                            }
+                            cloudBusy = false
+                        }
+                    }
+                },
                 onDismiss = { showSettings = false }
             )
         }

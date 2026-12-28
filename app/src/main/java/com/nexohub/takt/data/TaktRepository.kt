@@ -20,13 +20,108 @@ class TaktRepository(private val context: Context) {
 
     fun exportJson(state: TaktState): String = serializeState(state).toString(2)
 
-    fun importJson(raw: String): TaktState? {
+    data class MergeImportResult(
+        val state: TaktState,
+        val addedTasks: Int,
+        val addedHabits: Int,
+        val addedLists: Int,
+        val addedTags: Int
+    )
+
+    fun mergeStates(local: TaktState, incoming: TaktState): MergeImportResult {
+        val taskMap = linkedMapOf<String, TaskItem>()
+        local.tasks.forEach { taskMap[it.id] = it }
+        var addedTasks = 0
+        incoming.tasks.forEach { inc ->
+            val existing = taskMap[inc.id]
+            if (existing == null) {
+                taskMap[inc.id] = inc
+                addedTasks++
+            } else {
+                taskMap[inc.id] = existing.copy(
+                    tags = (existing.tags + inc.tags).distinct(),
+                    completedDates = (existing.completedDates + inc.completedDates).distinct(),
+                    excludedDates = (existing.excludedDates + inc.excludedDates).distinct()
+                )
+            }
+        }
+
+        val mergedLists = (local.lists + incoming.lists).distinct()
+        val addedLists = mergedLists.size - local.lists.distinct().size
+
+        val listMetaMap = linkedMapOf<String, ListMeta>()
+        local.listMetas.forEach { listMetaMap[it.name] = it }
+        incoming.listMetas.forEach { if (!listMetaMap.containsKey(it.name)) listMetaMap[it.name] = it }
+
+        val folderMap = linkedMapOf<String, FolderMeta>()
+        local.folders.forEach { folderMap[it.name] = it }
+        incoming.folders.forEach { if (!folderMap.containsKey(it.name)) folderMap[it.name] = it }
+
+        val mergedTags = (local.tags + incoming.tags).distinct()
+        val addedTags = mergedTags.size - local.tags.distinct().size
+
+        val tagMetaMap = linkedMapOf<String, TagMeta>()
+        local.tagMetas.forEach { tagMetaMap[it.name] = it }
+        incoming.tagMetas.forEach { if (!tagMetaMap.containsKey(it.name)) tagMetaMap[it.name] = it }
+
+        val filterMap = linkedMapOf<String, FilterMeta>()
+        local.filters.forEach { filterMap[it.id] = it }
+        incoming.filters.forEach { if (!filterMap.containsKey(it.id)) filterMap[it.id] = it }
+
+        val habitMap = linkedMapOf<String, HabitItem>()
+        local.habits.forEach { habitMap[it.id] = it }
+        var addedHabits = 0
+        incoming.habits.forEach { inc ->
+            val existing = habitMap[inc.id]
+            if (existing == null) {
+                habitMap[inc.id] = inc
+                addedHabits++
+            } else {
+                val logMap = linkedMapOf<String, HabitLogEntry>()
+                existing.logs.forEach { logMap[it.dateIso] = it }
+                inc.logs.forEach { if (!logMap.containsKey(it.dateIso)) logMap[it.dateIso] = it }
+                habitMap[inc.id] = existing.copy(
+                    completedDates = (existing.completedDates + inc.completedDates).distinct(),
+                    logs = logMap.values.toList()
+                )
+            }
+        }
+
+        val timerMap = linkedMapOf<String, FocusTimerPreset>()
+        local.focusTimers.forEach { timerMap[it.id] = it }
+        incoming.focusTimers.forEach { if (!timerMap.containsKey(it.id)) timerMap[it.id] = it }
+
+        val sessionMap = linkedMapOf<String, FocusSessionRecord>()
+        local.focusSessions.forEach { sessionMap[it.id] = it }
+        incoming.focusSessions.forEach { if (!sessionMap.containsKey(it.id)) sessionMap[it.id] = it }
+
+        val merged = local.copy(
+            tasks = taskMap.values.toList(),
+            lists = mergedLists,
+            listMetas = listMetaMap.values.toList(),
+            folders = folderMap.values.toList(),
+            tags = mergedTags,
+            tagMetas = tagMetaMap.values.toList(),
+            filters = filterMap.values.toList(),
+            habits = habitMap.values.toList(),
+            focusTimers = timerMap.values.toList(),
+            focusSessions = sessionMap.values.toList(),
+            focusMinutesToday = maxOf(local.focusMinutesToday, incoming.focusMinutesToday),
+            user = if (local.user.signedIn) local.user else incoming.user
+        )
+        return MergeImportResult(merged, addedTasks, addedHabits, addedLists, addedTags)
+    }
+
+    fun importJsonMerged(local: TaktState, raw: String): MergeImportResult? {
         return runCatching {
             val parsed = parseState(JSONObject(raw))
-            saveState(parsed)
-            parsed
+            val res = mergeStates(local, parsed)
+            saveState(res.state)
+            res
         }.getOrNull()
     }
+
+    fun importJson(raw: String): TaktState? = importJsonMerged(loadState(), raw)?.state
 
     fun exportHabitLogsCsv(state: TaktState): File {
         val sb = StringBuilder()

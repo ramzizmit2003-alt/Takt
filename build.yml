@@ -1,4 +1,4 @@
-name: Takt-v2.25.0
+name: Takt-v3.0.0
 
 on:
   push:
@@ -26,6 +26,15 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Restore fixed debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+          fi
+
       - name: Run unit tests
         run: |
           if [ -f "./gradlew" ]; then
@@ -42,11 +51,11 @@ jobs:
           else
             gradle assembleDebug --stacktrace
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Takt-v2.25.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Takt-v3.0.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Takt-v2.25.0
-          path: app/build/outputs/apk/debug/Takt-v2.25.0.apk
+          name: Takt-v3.0.0
+          path: app/build/outputs/apk/debug/Takt-v3.0.0.apk
           if-no-files-found: error
