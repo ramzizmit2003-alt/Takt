@@ -1204,14 +1204,19 @@ fun WeekCalendarScreen(
                                         .padding(start = timeAxisWidth)
                                 ) {
                                     visibleDays.forEachIndexed { colIdx, iso ->
+                                        val originInWeek = activeEditOriginIso != null && activeEditOriginIso in visibleDays
                                         val timed = filteredTasks.filter {
-                                            TaktDates.taskOccursOnDate(it, iso) && !it.isAllDay && it.startMinutes != null
+                                            val isDraggedHere = activeEditTaskId == it.id && (
+                                                activeEditOriginIso == iso || (!originInWeek && colIdx == 0)
+                                            )
+                                            (TaktDates.taskOccursOnDate(it, iso) || isDraggedHere) &&
+                                                !it.isAllDay && it.startMinutes != null
                                         }
                                         val laneMap = remember(timed) { assignCalendarOverlapLanes(timed) }
                                         BoxWithConstraints(modifier = Modifier.weight(1f).height(totalGridHeight)) {
                                             val totalColW = maxWidth
                                             timed.forEach { t ->
-                                                val isEditing = activeEditTaskId == t.id && (activeEditOriginIso == null || activeEditOriginIso == iso)
+                                                val isEditing = activeEditTaskId == t.id && (activeEditOriginIso == null || activeEditOriginIso == iso || (activeEditOriginIso !in visibleDays && colIdx == 0))
                                                 val isSelected = selectedTaskId == t.id && (selectedTaskDateIso == null || selectedTaskDateIso == iso)
                                                 val start = (if (isEditing) editDraftStartMin else (t.startMinutes ?: 0)).coerceIn(0, 1425)
                                                 val dur = (if (isEditing) editDraftDurationMin else t.durationMinutes).coerceIn(15, 1440)
@@ -1296,6 +1301,9 @@ fun WeekCalendarScreen(
                                                                             editDraftDurationMin = t.durationMinutes.coerceIn(15, 1440)
                                                                             var cumDx = 0f
                                                                             var cumDy = 0f
+                                                                            var dragWeekOffset = weekOffset
+                                                                            var dragDays = visibleDays
+                                                                            var dragOriginCol = colIdx
                                                                             var lastEdgeFlipMs = 0L
                                                                             while (true) {
                                                                                 val event = awaitPointerEvent()
@@ -1309,21 +1317,29 @@ fun WeekCalendarScreen(
                                                                                 val snapped = (newMinRaw / 15f).roundToInt() * 15
                                                                                 editDraftStartMin = snapped.coerceIn(0, (1440 - editDraftDurationMin).coerceAtLeast(0))
                                                                                 val colDelta = (cumDx / colWidthPx).roundToInt()
-                                                                                val rawIdx = colIdx + colDelta
+                                                                                val rawIdx = dragOriginCol + colDelta
                                                                                 val nowMs = System.currentTimeMillis()
-                                                                                if (viewMode == "WEEK" && rawIdx > visibleDays.lastIndex && (nowMs - lastEdgeFlipMs) >= 650L) {
+                                                                                if ((viewMode == "WEEK" || viewMode == "3DAY") && rawIdx > dragDays.lastIndex && (nowMs - lastEdgeFlipMs) >= 550L) {
                                                                                     lastEdgeFlipMs = nowMs
-                                                                                    weekOffset++
-                                                                                    val nextDays = runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrDefault(visibleDays)
-                                                                                    editDraftDateIso = nextDays.firstOrNull() ?: visibleDays.last()
-                                                                                } else if (viewMode == "WEEK" && rawIdx < 0 && (nowMs - lastEdgeFlipMs) >= 650L) {
+                                                                                    dragWeekOffset++
+                                                                                    weekOffset = dragWeekOffset
+                                                                                    dragDays = runCatching { TaktDates.weekDaysIso(dragWeekOffset, settings.startDayOfWeek) }.getOrDefault(dragDays)
+                                                                                    editDraftDateIso = dragDays.firstOrNull() ?: editDraftDateIso
+                                                                                    selectedDayIso = editDraftDateIso
+                                                                                    dragOriginCol = 0
+                                                                                    cumDx = 0f
+                                                                                } else if ((viewMode == "WEEK" || viewMode == "3DAY") && rawIdx < 0 && (nowMs - lastEdgeFlipMs) >= 550L) {
                                                                                     lastEdgeFlipMs = nowMs
-                                                                                    weekOffset--
-                                                                                    val prevDays = runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrDefault(visibleDays)
-                                                                                    editDraftDateIso = prevDays.lastOrNull() ?: visibleDays.first()
-                                                                                } else {
-                                                                                    val newColIdx = rawIdx.coerceIn(0, visibleDays.lastIndex)
-                                                                                    editDraftDateIso = visibleDays[newColIdx]
+                                                                                    dragWeekOffset--
+                                                                                    weekOffset = dragWeekOffset
+                                                                                    dragDays = runCatching { TaktDates.weekDaysIso(dragWeekOffset, settings.startDayOfWeek) }.getOrDefault(dragDays)
+                                                                                    editDraftDateIso = dragDays.lastOrNull() ?: editDraftDateIso
+                                                                                    selectedDayIso = editDraftDateIso
+                                                                                    dragOriginCol = dragDays.lastIndex
+                                                                                    cumDx = 0f
+                                                                                } else if (rawIdx in 0..dragDays.lastIndex) {
+                                                                                    editDraftDateIso = dragDays[rawIdx]
+                                                                                    selectedDayIso = editDraftDateIso
                                                                                 }
                                                                                 if (!change.pressed) break
                                                                             }
