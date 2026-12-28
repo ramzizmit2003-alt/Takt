@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -1353,6 +1354,7 @@ private fun HabitCreatorWizardDialog(
     var showAddSectionDialog by remember { mutableStateOf(false) }
     var showReminderPicker by remember { mutableStateOf(false) }
 
+    val ctx = LocalContext.current
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             val savedPath = saveHabitImageLocally(ctx, uri)
