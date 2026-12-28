@@ -77,6 +77,42 @@ fun TaskEditorSheet(
         if (!isNew && next.title.isNotBlank()) onSave(next) // Auto-save for existing tasks
     }
 
+    fun toggleChecklistWithConversion() {
+        val nextChecklist = !task.isChecklistMode
+        if (nextChecklist) {
+            val descLines = task.description.lines()
+                .map { it.trim().removePrefix("• ").removePrefix("- ").trim() }
+                .filter { it.isNotBlank() }
+            val existingTitles = task.subtasks.map { it.title.trim() }.toSet()
+            val newItems = descLines
+                .filter { it !in existingTitles }
+                .map { SubtaskItem(title = it) }
+            val mergedSubs = when {
+                task.subtasks.isEmpty() && newItems.isNotEmpty() -> newItems
+                newItems.isNotEmpty() -> task.subtasks + newItems
+                else -> task.subtasks
+            }
+            updateTask(
+                task.copy(
+                    isChecklistMode = true,
+                    subtasks = mergedSubs,
+                    description = if (newItems.isNotEmpty()) "" else task.description
+                )
+            )
+        } else {
+            val merged = task.subtasks
+                .map { it.title.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            updateTask(
+                task.copy(
+                    isChecklistMode = false,
+                    description = if (merged.isNotBlank()) merged else task.description
+                )
+            )
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = {
             if (task.title.isNotBlank()) onSave(task)
@@ -199,17 +235,7 @@ fun TaskEditorSheet(
                             text = { Text(if (isAr) "تحويل لقائمة مهام" else "Toggle Checklist Mode") },
                             leadingIcon = { Icon(Icons.Default.CheckBox, null) },
                             onClick = {
-                                val nextChecklist = !task.isChecklistMode
-                                if (nextChecklist && task.subtasks.isEmpty() && task.description.isNotBlank()) {
-                                    val lines = task.description.lines().filter { it.isNotBlank() }
-                                        .map { SubtaskItem(title = it.trim()) }
-                                    updateTask(task.copy(isChecklistMode = true, subtasks = lines))
-                                } else if (!nextChecklist && task.subtasks.isNotEmpty()) {
-                                    val merged = task.subtasks.joinToString("\n") { it.title }
-                                    updateTask(task.copy(isChecklistMode = false, description = merged))
-                                } else {
-                                    updateTask(task.copy(isChecklistMode = nextChecklist))
-                                }
+                                toggleChecklistWithConversion()
                                 showOverflow = false
                             }
                         )
@@ -635,7 +661,7 @@ fun TaskEditorSheet(
                     TextButton(onClick = { updateTask(task.copy(description = task.description + "==highlight==")) }) {
                         Text("H", color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
                     }
-                    IconButton(onClick = { updateTask(task.copy(isChecklistMode = !task.isChecklistMode)) }) {
+                    IconButton(onClick = { toggleChecklistWithConversion() }) {
                         Icon(Icons.Default.CheckBox, contentDescription = "Checklist", modifier = Modifier.size(20.dp))
                     }
                     IconButton(onClick = { updateTask(task.copy(description = task.description + "\n• ")) }) {
@@ -681,7 +707,7 @@ fun TaskEditorSheet(
                 IconButton(onClick = { showRichBar = !showRichBar }) {
                     Text("A", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = if (showRichBar) TaktPurple else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { updateTask(task.copy(isChecklistMode = !task.isChecklistMode)) }) {
+                IconButton(onClick = { toggleChecklistWithConversion() }) {
                     Icon(Icons.Default.CheckBox, contentDescription = "Checklist")
                 }
                 IconButton(onClick = { showDateSheet = true }) {
