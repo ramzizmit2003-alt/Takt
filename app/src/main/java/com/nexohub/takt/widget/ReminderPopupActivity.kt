@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -19,11 +21,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexohub.takt.MainActivity
+import com.nexohub.takt.data.RepeatRule
 import com.nexohub.takt.data.TaktDates
 import com.nexohub.takt.data.TaktRepository
 import com.nexohub.takt.data.ThemeMode
@@ -49,44 +54,47 @@ class ReminderPopupActivity : ComponentActivity() {
         val fallbackTitle = intent.getStringExtra(TaskReminderReceiver.EXTRA_TASK_TITLE) ?: "Takt Reminder"
         val repo = TaktRepository(this)
         val state = repo.loadState()
-        val task = state.tasks.find { it.id == taskId }
+        val initialTask = state.tasks.find { it.id == taskId }
         val isAr = state.settings.language == "ar"
         val is24h = state.settings.timeFormat == TimeFormatMode.H24 ||
             (state.settings.timeFormat == TimeFormatMode.SYSTEM && android.text.format.DateFormat.is24HourFormat(this))
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val title = task?.title ?: fallbackTitle
-        val listName = task?.listName ?: "Inbox"
-        val dateStr = task?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
-        val timeRangeStr = task?.startMinutes?.let { sm ->
-            val endM = (sm + task.durationMinutes) % 1440
+        val title = initialTask?.title ?: fallbackTitle
+        val listName = initialTask?.listName ?: "Inbox"
+        val dateStr = initialTask?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
+        val timeRangeStr = initialTask?.startMinutes?.let { sm ->
+            val endM = (sm + initialTask.durationMinutes) % 1440
             "${TaktDates.formatMinutes(sm, is24h)} - ${TaktDates.formatMinutes(endM, is24h)}"
         } ?: ""
 
         setContent {
             TaktTheme(ThemeMode.DARK) {
                 var showSnoozeGrid by remember { mutableStateOf(false) }
+                var subtasks by remember { mutableStateOf(initialTask?.subtasks.orEmpty()) }
+                val visibleSubtasks = subtasks.filter { it.title.isNotBlank() }
+                val todayIso = remember { TaktDates.todayIso() }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.Black.copy(alpha = 0.50f))
                         .clickable { finish() }
                         .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 18.dp),
+                        .padding(horizontal = 8.dp, vertical = 18.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(26.dp),
+                        shape = RoundedCornerShape(28.dp),
                         color = Color(0xFF1C1728),
-                        shadowElevation = 12.dp,
+                        shadowElevation = 14.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = false) {}
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                            modifier = Modifier.padding(26.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
                             if (!showSnoozeGrid) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,32 +116,146 @@ class ReminderPopupActivity : ComponentActivity() {
                                             })
                                             finish()
                                         },
-                                        modifier = Modifier.size(28.dp)
-                                    ) { Icon(Icons.Default.Timer, null, tint = Color.LightGray, modifier = Modifier.size(18.dp)) }
+                                        modifier = Modifier.size(30.dp)
+                                    ) { Icon(Icons.Default.Timer, null, tint = Color.LightGray, modifier = Modifier.size(19.dp)) }
                                     IconButton(
                                         onClick = { finish() },
-                                        modifier = Modifier.size(28.dp)
-                                    ) { Icon(Icons.Default.Close, null, tint = Color.LightGray, modifier = Modifier.size(18.dp)) }
+                                        modifier = Modifier.size(30.dp)
+                                    ) { Icon(Icons.Default.Close, null, tint = Color.LightGray, modifier = Modifier.size(19.dp)) }
                                 }
-                                Text(title, color = Color.White, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+
+                                Text(
+                                    title,
+                                    color = Color.White,
+                                    fontSize = 26.sp,
+                                    lineHeight = 31.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                if (visibleSubtasks.isNotEmpty()) {
+                                    val doneCount = visibleSubtasks.count { it.completed }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color(0xFF251F36))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            if (isAr) "القائمة الفرعية ($doneCount/${visibleSubtasks.size})" else "Checklist ($doneCount/${visibleSubtasks.size})",
+                                            color = TaktPurpleGlow,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 260.dp)
+                                                .verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            visibleSubtasks.forEach { st ->
+                                                val toggleSubtask: (Boolean) -> Unit = { checked ->
+                                                    val nextSubs = subtasks.map {
+                                                        if (it.id == st.id) it.copy(completed = checked) else it
+                                                    }
+                                                    subtasks = nextSubs
+                                                    val realSubs = nextSubs.filter { it.title.isNotBlank() }
+                                                    val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
+                                                    val cur = repo.loadState()
+                                                    val nextTasks = cur.tasks.map { t ->
+                                                        if (t.id == taskId) {
+                                                            val nextParentDone = when {
+                                                                allDone -> true
+                                                                !checked && t.completed -> false
+                                                                else -> t.completed
+                                                            }
+                                                            val nextDates = if (t.repeatRule != RepeatRule.NONE) {
+                                                                when {
+                                                                    allDone -> (t.completedDates + todayIso).distinct()
+                                                                    !checked -> t.completedDates - todayIso
+                                                                    else -> t.completedDates
+                                                                }
+                                                            } else t.completedDates
+                                                            t.copy(subtasks = nextSubs, completed = nextParentDone, completedDates = nextDates)
+                                                        } else t
+                                                    }
+                                                    repo.saveState(cur.copy(tasks = nextTasks))
+                                                    TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
+                                                    if (allDone) {
+                                                        nm.cancel(taskId.hashCode())
+                                                        Toast.makeText(
+                                                            this@ReminderPopupActivity,
+                                                            if (isAr) "تم إتمام المهمة" else "Task completed",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                        finish()
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { toggleSubtask(!st.completed) }
+                                                        .padding(vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Checkbox(
+                                                        checked = st.completed,
+                                                        onCheckedChange = toggleSubtask,
+                                                        colors = CheckboxDefaults.colors(
+                                                            checkedColor = TaktPurple,
+                                                            uncheckedColor = Color.LightGray.copy(alpha = 0.7f),
+                                                            checkmarkColor = Color.White
+                                                        ),
+                                                        modifier = Modifier.size(34.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        st.title,
+                                                        color = if (st.completed) Color.LightGray.copy(alpha = 0.6f) else Color.White,
+                                                        fontSize = 15.sp,
+                                                        lineHeight = 20.sp,
+                                                        textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = { showSnoozeGrid = true },
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2640)),
-                                        modifier = Modifier.weight(1f).height(54.dp),
+                                        modifier = Modifier.weight(1f).height(58.dp),
                                         shape = RoundedCornerShape(16.dp)
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
                                     Button(
                                         onClick = {
                                             val cur = repo.loadState()
-                                            repo.saveState(cur.copy(tasks = cur.tasks.map { if (it.id == taskId) it.copy(completed = true) else it }))
+                                            repo.saveState(
+                                                cur.copy(
+                                                    tasks = cur.tasks.map {
+                                                        if (it.id == taskId) {
+                                                            val nextDates = if (it.repeatRule != RepeatRule.NONE) {
+                                                                (it.completedDates + todayIso).distinct()
+                                                            } else it.completedDates
+                                                            it.copy(completed = true, completedDates = nextDates)
+                                                        } else it
+                                                    }
+                                                )
+                                            )
                                             nm.cancel(taskId.hashCode())
                                             TaktWidgetProvider.refreshAll(this@ReminderPopupActivity)
                                             Toast.makeText(this@ReminderPopupActivity, if (isAr) "تم إتمام المهمة" else "Task completed", Toast.LENGTH_SHORT).show()
                                             finish()
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
-                                        modifier = Modifier.weight(1f).height(54.dp),
+                                        modifier = Modifier.weight(1f).height(58.dp),
                                         shape = RoundedCornerShape(16.dp)
                                     ) { Text(if (isAr) "إتمام" else "Complete", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
                                 }
