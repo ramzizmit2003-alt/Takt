@@ -11,8 +11,8 @@ android {
         applicationId = "com.nexohub.takt"
         minSdk = 24
         targetSdk = 34
-        versionCode = 71
-        versionName = "3.6.2"
+        versionCode = 72
+        versionName = "3.6.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

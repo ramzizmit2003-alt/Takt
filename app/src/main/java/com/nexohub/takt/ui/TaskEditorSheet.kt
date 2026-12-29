@@ -31,8 +31,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextStyle
@@ -48,6 +54,106 @@ import com.nexohub.takt.ui.theme.TaktPurpleGlow
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
+
+private class TaktRichVisualTransformation(
+    private val highlightBg: Color = Color(0x66F59E0B),
+    private val highlightFg: Color = Color(0xFFFDE68A),
+    private val headingColor: Color = TaktPurpleGlow,
+    private val strikeColor: Color = Color(0xFF9CA3AF)
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val src = text.text
+        if (src.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+
+        val n = src.length
+        val hidden = BooleanArray(n)
+        val styles = mutableListOf<Triple<Int, Int, SpanStyle>>()
+
+        fun scanPairs(delim: String, style: SpanStyle) {
+            val dLen = delim.length
+            var i = 0
+            while (i <= n - dLen * 2) {
+                if (!hidden[i] && src.startsWith(delim, i)) {
+                    val close = src.indexOf(delim, i + dLen)
+                    if (close != -1 && close > i + dLen) {
+                        var innerOk = true
+                        for (k in i until i + dLen) if (hidden[k]) innerOk = false
+                        for (k in close until close + dLen) if (hidden[k]) innerOk = false
+                        if (innerOk && !src.substring(i + dLen, close).contains('\n')) {
+                            for (k in i until i + dLen) hidden[k] = true
+                            for (k in close until close + dLen) hidden[k] = true
+                            styles.add(Triple(i + dLen, close, style))
+                            i = close + dLen
+                            continue
+                        }
+                    }
+                }
+                i++
+            }
+        }
+
+        // Longest delimiters first so ** doesn't collide with *
+        scanPairs("**", SpanStyle(fontWeight = FontWeight.ExtraBold))
+        scanPairs("==", SpanStyle(background = highlightBg, color = highlightFg, fontWeight = FontWeight.Medium))
+        scanPairs("~~", SpanStyle(textDecoration = TextDecoration.LineThrough, color = strikeColor))
+        scanPairs("*", SpanStyle(fontStyle = FontStyle.Italic))
+
+        // Build transformed string & strictly monotonic total OffsetMapping
+        val out = StringBuilder(n)
+        val origToTrans = IntArray(n + 1)
+        val transToOrig = IntArray(n + 1)
+        var tLen = 0
+        for (i in 0 until n) {
+            origToTrans[i] = tLen
+            if (!hidden[i]) {
+                transToOrig[tLen] = i
+                out.append(src[i])
+                tLen++
+            }
+        }
+        origToTrans[n] = tLen
+        transToOrig[tLen] = n
+
+        val builder = AnnotatedString.Builder(out.toString())
+        for ((s, e, st) in styles) {
+            val ts = origToTrans[s.coerceIn(0, n)]
+            val te = origToTrans[e.coerceIn(0, n)]
+            if (ts < te) builder.addStyle(st, ts, te)
+        }
+
+        // Optional inline Markdown headings on plain multi-line text
+        var lineStart = 0
+        while (lineStart < n) {
+            val nl = src.indexOf('\n', lineStart)
+            val lineEnd = if (nl == -1) n else nl
+            val line = src.substring(lineStart, lineEnd)
+            val hSize = when {
+                line.startsWith("### ") -> 16.5f
+                line.startsWith("## ") -> 18.5f
+                line.startsWith("# ") -> 21f
+                else -> 0f
+            }
+            if (hSize > 0f) {
+                val ts = origToTrans[lineStart.coerceIn(0, n)]
+                val te = origToTrans[lineEnd.coerceIn(0, n)]
+                if (ts < te) {
+                    builder.addStyle(SpanStyle(fontSize = hSize.sp, fontWeight = FontWeight.Bold, color = headingColor), ts, te)
+                }
+            }
+            if (nl == -1) break
+            lineStart = nl + 1
+        }
+
+        val maxTrans = tLen
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                origToTrans[offset.coerceIn(0, n)].coerceIn(0, maxTrans)
+            override fun transformedToOriginal(offset: Int): Int =
+                transToOrig[offset.coerceIn(0, maxTrans)].coerceIn(0, n)
+        }
+        return TransformedText(builder.toAnnotatedString(), mapping)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +192,9 @@ fun TaskEditorSheet(
     var newSubtask by remember { mutableStateOf("") }
     var focusedDescLineIdx by remember { mutableStateOf<Int?>(null) }
     var pendingFocusLineIdx by remember { mutableStateOf<Int?>(null) }
+    var plainSelection by remember { mutableStateOf(TextRange(0, 0)) }
+    var activeLineSelection by remember { mutableStateOf(TextRange(0, 0)) }
+    val richVisual = remember { TaktRichVisualTransformation() }
 
     fun updateTask(next: TaskItem) {
         val cleaned = next.copy(description = next.description.replace("\u200B", ""))
@@ -105,6 +214,66 @@ fun TaskEditorSheet(
             if (!didFinishAction && latestTask.title.isNotBlank()) {
                 saveClean(latestTask)
             }
+        }
+    }
+
+    fun wrapWithFormat(delim: String, placeholder: String) {
+        val descLines = task.description.split("\n")
+        val hasInline = descLines.any {
+            val tr = it.trimStart()
+            tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [ ]" || tr == "- [x]" ||
+                tr.startsWith("# ") || tr.startsWith("## ") || tr.startsWith("### ")
+        }
+        undoStack = (undoStack + task.description).takeLast(50)
+        redoStack = emptyList()
+        if (!hasInline) {
+            val s = plainSelection.min.coerceIn(0, task.description.length)
+            val e = plainSelection.max.coerceIn(0, task.description.length)
+            if (e > s) {
+                val inner = task.description.substring(s, e)
+                val replaced = if (inner.startsWith(delim) && inner.endsWith(delim) && inner.length > delim.length * 2) {
+                    inner.removePrefix(delim).removeSuffix(delim)
+                } else {
+                    "$delim$inner$delim"
+                }
+                val next = task.description.substring(0, s) + replaced + task.description.substring(e)
+                plainSelection = TextRange(s, s + replaced.length)
+                updateTask(task.copy(description = next))
+            } else {
+                val ins = "$delim$placeholder$delim"
+                val next = task.description.substring(0, s) + ins + task.description.substring(s)
+                plainSelection = TextRange(s + delim.length, s + delim.length + placeholder.length)
+                updateTask(task.copy(description = next))
+            }
+        } else {
+            val mut = descLines.toMutableList()
+            val idx = focusedDescLineIdx?.takeIf { it in mut.indices } ?: mut.lastIndex
+            val raw = mut[idx]
+            val tr = raw.trimStart()
+            val isUn = tr.startsWith("- [ ] ") || tr == "- [ ]"
+            val isCh = tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [x]" || tr == "- [X]"
+            val prefix = when {
+                isCh -> if (tr.startsWith("- [X]")) "- [X] " else "- [x] "
+                isUn -> "- [ ] "
+                else -> ""
+            }
+            val body = if (prefix.isNotEmpty()) tr.drop(5).removePrefix(" ") else raw
+            val adjS = (activeLineSelection.min - 1).coerceIn(0, body.length)
+            val adjE = (activeLineSelection.max - 1).coerceIn(0, body.length)
+            val nextBody = if (adjE > adjS) {
+                val inner = body.substring(adjS, adjE)
+                val wrapped = if (inner.startsWith(delim) && inner.endsWith(delim) && inner.length > delim.length * 2) {
+                    inner.removePrefix(delim).removeSuffix(delim)
+                } else {
+                    "$delim$inner$delim"
+                }
+                body.substring(0, adjS) + wrapped + body.substring(adjE)
+            } else {
+                body + (if (body.isNotEmpty() && !body.endsWith(" ")) " " else "") + "$delim$placeholder$delim"
+            }
+            mut[idx] = prefix + nextBody
+            pendingFocusLineIdx = idx
+            updateTask(task.copy(description = mut.joinToString("\n")))
         }
     }
 
@@ -479,13 +648,28 @@ fun TaskEditorSheet(
                             tr.startsWith("# ") || tr.startsWith("## ") || tr.startsWith("### ")
                     }
                     if (!hasInlineChecks) {
+                        var plainTfv by remember(task.id) {
+                            mutableStateOf(TextFieldValue(task.description, TextRange(task.description.length)))
+                        }
+                        if (plainTfv.text != task.description) {
+                            val s = plainSelection.start.coerceIn(0, task.description.length)
+                            val e = plainSelection.end.coerceIn(0, task.description.length)
+                            plainTfv = TextFieldValue(task.description, TextRange(s, e))
+                        }
                         BasicTextField(
-                            value = task.description,
-                            onValueChange = { next ->
-                                undoStack = (undoStack + task.description).takeLast(15)
-                                redoStack = emptyList()
-                                updateTask(task.copy(description = next))
+                            value = plainTfv,
+                            onValueChange = { incoming ->
+                                plainSelection = incoming.selection
+                                plainTfv = incoming
+                                if (incoming.text != task.description) {
+                                    if (undoStack.isEmpty() || incoming.text.endsWith(" ") || incoming.text.endsWith("\n") || kotlin.math.abs(incoming.text.length - task.description.length) > 1) {
+                                        undoStack = (undoStack + task.description).takeLast(50)
+                                        redoStack = emptyList()
+                                    }
+                                    updateTask(task.copy(description = incoming.text))
+                                }
                             },
+                            visualTransformation = richVisual,
                             textStyle = TextStyle(
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
                                 fontSize = (15f * settings.fontSizeScale).sp,
@@ -594,7 +778,9 @@ fun TaskEditorSheet(
                                     }
                                     BasicTextField(
                                         value = tfv,
+                                        visualTransformation = richVisual,
                                         onValueChange = { incoming ->
+                                            activeLineSelection = incoming.selection
                                             val raw = incoming.text
                                             // Soft keyboard Backspace at start deleted the invisible sentinel!
                                             if (!raw.startsWith(sentinel)) {
@@ -957,18 +1143,16 @@ fun TaskEditorSheet(
                     }) {
                         Text("H1", fontWeight = FontWeight.ExtraBold, color = TaktPurpleGlow)
                     }
-                    TextButton(onClick = {
-                        undoStack = (undoStack + task.description).takeLast(50)
-                        redoStack = emptyList()
-                        updateTask(task.copy(description = task.description + "**bold**"))
-                    }) {
+                    TextButton(onClick = { wrapWithFormat("**", if (isAr) "عريض" else "bold") }) {
                         Text("B", fontWeight = FontWeight.ExtraBold)
                     }
-                    TextButton(onClick = {
-                        undoStack = (undoStack + task.description).takeLast(50)
-                        redoStack = emptyList()
-                        updateTask(task.copy(description = task.description + "==highlight=="))
-                    }) {
+                    TextButton(onClick = { wrapWithFormat("*", if (isAr) "مائل" else "italic") }) {
+                        Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { wrapWithFormat("~~", if (isAr) "مشطوب" else "strike") }) {
+                        Text("S", textDecoration = TextDecoration.LineThrough)
+                    }
+                    TextButton(onClick = { wrapWithFormat("==", if (isAr) "مميّز" else "highlight") }) {
                         Text("HL", color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     IconButton(onClick = {
