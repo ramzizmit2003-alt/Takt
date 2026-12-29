@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -71,6 +72,8 @@ fun TaskEditorSheet(
     var showRichBar by remember { mutableStateOf(false) }
     var tagInput by remember { mutableStateOf("") }
     var newSubtask by remember { mutableStateOf("") }
+    var focusedDescLineIdx by remember { mutableStateOf<Int?>(null) }
+    var pendingFocusLineIdx by remember { mutableStateOf<Int?>(null) }
 
     fun updateTask(next: TaskItem) {
         task = next
@@ -414,86 +417,129 @@ fun TaskEditorSheet(
                 }
 
                 if (!task.isChecklistMode) {
-                    BasicTextField(
-                        value = task.description,
-                        onValueChange = { next ->
-                            undoStack = (undoStack + task.description).takeLast(15)
-                            redoStack = emptyList()
-                            updateTask(task.copy(description = next))
-                        },
-                        textStyle = TextStyle(
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
-                            fontSize = (15f * settings.fontSizeScale).sp,
-                            lineHeight = (22f * settings.fontSizeScale).sp
-                        ),
-                        cursorBrush = SolidColor(TaktPurple),
-                        decorationBox = { inner ->
-                            if (task.description.isEmpty()) {
-                                Text(
-                                    if (isAr) "أضف وصفاً..." else "Description...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    fontSize = 15.sp
-                                )
-                            }
-                            inner()
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
-                    )
-                    val inlineLines = task.description.lines()
-                    val hasInlineChecks = inlineLines.any {
+                    val descLines = task.description.split("\n")
+                    val hasInlineChecks = descLines.any {
                         val tr = it.trimStart()
-                        tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
+                        tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [ ]" || tr == "- [x]"
                     }
-                    if (hasInlineChecks) {
-                        Spacer(Modifier.height(10.dp))
+                    if (!hasInlineChecks) {
+                        BasicTextField(
+                            value = task.description,
+                            onValueChange = { next ->
+                                undoStack = (undoStack + task.description).takeLast(15)
+                                redoStack = emptyList()
+                                updateTask(task.copy(description = next))
+                            },
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                                fontSize = (15f * settings.fontSizeScale).sp,
+                                lineHeight = (22f * settings.fontSizeScale).sp
+                            ),
+                            cursorBrush = SolidColor(TaktPurple),
+                            decorationBox = { inner ->
+                                if (task.description.isEmpty()) {
+                                    Text(
+                                        if (isAr) "أضف وصفاً..." else "Description...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
+                        )
+                    } else {
+                        // Single unified TickTick-style editor: normal text lines + real clickable checkboxes mixed inline (no raw '- [ ] ' or duplicate box!)
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            inlineLines.forEachIndexed { idx, rawLine ->
+                            descLines.forEachIndexed { idx, rawLine ->
                                 val tr = rawLine.trimStart()
-                                val isUnchecked = tr.startsWith("- [ ] ")
-                                val isChecked = tr.startsWith("- [x] ") || tr.startsWith("- [X] ")
-                                if (isUnchecked || isChecked) {
-                                    val label = tr.drop(6)
-                                    val toggleLine: (Boolean) -> Unit = { nextChecked ->
-                                        val mut = inlineLines.toMutableList()
-                                        mut[idx] = (if (nextChecked) "- [x] " else "- [ ] ") + label
+                                val isUnchecked = tr.startsWith("- [ ] ") || tr == "- [ ]"
+                                val isChecked = tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [x]" || tr == "- [X]"
+                                val isCheckLine = isUnchecked || isChecked
+                                val lineText = if (isCheckLine) tr.drop(5).removePrefix(" ") else rawLine
+                                val rowFocus = remember(idx) { androidx.compose.ui.focus.FocusRequester() }
+                                LaunchedEffect(pendingFocusLineIdx) {
+                                    if (pendingFocusLineIdx == idx) {
+                                        runCatching { rowFocus.requestFocus() }
+                                        pendingFocusLineIdx = null
+                                    }
+                                }
+
+                                val setLineValue: (String) -> Unit = { typed ->
+                                    if (typed.contains("\n")) {
+                                        val before = typed.substringBefore("\n")
+                                        val after = typed.substringAfter("\n")
+                                        val mut = descLines.toMutableList()
+                                        if (isCheckLine && before.isBlank() && after.isBlank()) {
+                                            // Pressing Enter on an empty checkbox converts it back to a plain line
+                                            mut[idx] = ""
+                                            pendingFocusLineIdx = idx
+                                        } else {
+                                            mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + before else before
+                                            val newLine = if (isCheckLine) "- [ ] $after" else after
+                                            mut.add(idx + 1, newLine)
+                                            pendingFocusLineIdx = idx + 1
+                                        }
+                                        undoStack = (undoStack + task.description).takeLast(15)
+                                        redoStack = emptyList()
+                                        updateTask(task.copy(description = mut.joinToString("\n")))
+                                    } else {
+                                        val mut = descLines.toMutableList()
+                                        mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + typed else typed
+                                        undoStack = (undoStack + task.description).takeLast(15)
+                                        redoStack = emptyList()
                                         updateTask(task.copy(description = mut.joinToString("\n")))
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { toggleLine(!isChecked) }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isCheckLine) {
                                         Checkbox(
                                             checked = isChecked,
-                                            onCheckedChange = toggleLine,
+                                            onCheckedChange = { nextChecked ->
+                                                val mut = descLines.toMutableList()
+                                                mut[idx] = (if (nextChecked) "- [x] " else "- [ ] ") + lineText
+                                                updateTask(task.copy(description = mut.joinToString("\n")))
+                                            },
                                             modifier = Modifier.size(30.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            label,
-                                            fontSize = 14.sp,
-                                            color = if (isChecked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                            textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                                            modifier = Modifier.weight(1f)
-                                        )
                                     }
-                                } else if (rawLine.isNotBlank()) {
-                                    Text(
-                                        rawLine.trim(),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                                    BasicTextField(
+                                        value = lineText,
+                                        onValueChange = setLineValue,
+                                        textStyle = TextStyle(
+                                            color = if (isChecked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.90f),
+                                            fontSize = (15f * settings.fontSizeScale).sp,
+                                            lineHeight = (22f * settings.fontSizeScale).sp,
+                                            fontWeight = if (!isCheckLine && lineText.isNotBlank() && (idx == 0 || descLines.getOrNull(idx - 1)?.isBlank() == true)) FontWeight.SemiBold else FontWeight.Normal,
+                                            textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None
+                                        ),
+                                        cursorBrush = SolidColor(TaktPurple),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 4.dp)
+                                            .focusRequester(rowFocus)
+                                            .onFocusChanged { fs ->
+                                                if (fs.isFocused) focusedDescLineIdx = idx
+                                            },
+                                        decorationBox = { inner ->
+                                            if (lineText.isEmpty() && isCheckLine) {
+                                                Text(
+                                                    if (isAr) "عنصر..." else "Item...",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                                    fontSize = 15.sp
+                                                )
+                                            }
+                                            inner()
+                                        }
                                     )
                                 }
                             }
@@ -733,8 +779,23 @@ fun TaskEditorSheet(
                         Text("H", color = Color(0xFFF59E0B), fontWeight = FontWeight.Bold)
                     }
                     IconButton(onClick = {
-                        val prefix = if (task.description.isEmpty() || task.description.endsWith("\n")) "- [ ] " else "\n- [ ] "
-                        updateTask(task.copy(description = task.description + prefix))
+                        val mut = if (task.description.isEmpty()) mutableListOf() else task.description.split("\n").toMutableList()
+                        val targetIdx = focusedDescLineIdx
+                        if (targetIdx != null && targetIdx in mut.indices) {
+                            val tr = mut[targetIdx].trimStart()
+                            val isUn = tr.startsWith("- [ ] ") || tr == "- [ ]"
+                            val isCh = tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [x]" || tr == "- [X]"
+                            if (isUn || isCh) {
+                                mut[targetIdx] = tr.drop(5).removePrefix(" ")
+                            } else {
+                                mut[targetIdx] = "- [ ] ${mut[targetIdx].trimStart()}"
+                            }
+                            pendingFocusLineIdx = targetIdx
+                        } else {
+                            mut.add("- [ ] ")
+                            pendingFocusLineIdx = mut.lastIndex
+                        }
+                        updateTask(task.copy(description = mut.joinToString("\n")))
                     }) {
                         Icon(Icons.Default.CheckBox, contentDescription = "Inline Checklist", modifier = Modifier.size(20.dp))
                     }
