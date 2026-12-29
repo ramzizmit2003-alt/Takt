@@ -24,6 +24,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,6 +62,7 @@ fun TaskEditorSheet(
     onDuplicate: (TaskItem) -> Unit,
     onStartFocus: (TaskItem) -> Unit,
     onMoveTo: (TaskItem) -> Unit,
+    parentTaskTitle: String? = null,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -76,15 +86,22 @@ fun TaskEditorSheet(
     var pendingFocusLineIdx by remember { mutableStateOf<Int?>(null) }
 
     fun updateTask(next: TaskItem) {
-        task = next
-        if (!isNew && next.title.isNotBlank()) onSave(next) // Auto-save for existing tasks
+        val cleaned = next.copy(description = next.description.replace("\u200B", ""))
+        task = cleaned
+        if (!isNew && cleaned.title.isNotBlank()) onSave(cleaned) // Auto-save for existing tasks
     }
 
+    var didFinishAction by remember { mutableStateOf(false) }
     val latestTask by rememberUpdatedState(task)
+    fun saveClean(t: TaskItem) {
+        if (t.title.isNotBlank()) {
+            onSave(t.copy(description = t.description.replace("\u200B", "")))
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
-            if (latestTask.title.isNotBlank()) {
-                onSave(latestTask)
+            if (!didFinishAction && latestTask.title.isNotBlank()) {
+                saveClean(latestTask)
             }
         }
     }
@@ -92,13 +109,22 @@ fun TaskEditorSheet(
     fun toggleChecklistWithConversion() {
         val nextChecklist = !task.isChecklistMode
         if (nextChecklist) {
-            val descLines = task.description.lines()
-                .map { it.trim().removePrefix("• ").removePrefix("- ").trim() }
-                .filter { it.isNotBlank() }
+            val parsedLines = task.description.lines().mapNotNull { raw ->
+                val tr = raw.trim()
+                when {
+                    tr.isEmpty() -> null
+                    tr.startsWith("- [x] ") || tr.startsWith("- [X] ") -> tr.drop(6).trim().takeIf { it.isNotEmpty() }?.let { it to true }
+                    tr.startsWith("- [ ] ") -> tr.drop(6).trim().takeIf { it.isNotEmpty() }?.let { it to false }
+                    tr == "- [x]" || tr == "- [X]" || tr == "- [ ]" -> null
+                    tr.startsWith("• ") -> tr.drop(2).trim().takeIf { it.isNotEmpty() }?.let { it to false }
+                    tr.startsWith("- ") -> tr.drop(2).trim().takeIf { it.isNotEmpty() }?.let { it to false }
+                    else -> tr to false
+                }
+            }
             val existingTitles = task.subtasks.map { it.title.trim() }.toSet()
-            val newItems = descLines
-                .filter { it !in existingTitles }
-                .map { SubtaskItem(title = it) }
+            val newItems = parsedLines
+                .filter { (title, _) -> title !in existingTitles }
+                .map { (title, done) -> SubtaskItem(title = title, done = done) }
             val mergedSubs = when {
                 task.subtasks.isEmpty() && newItems.isNotEmpty() -> newItems
                 newItems.isNotEmpty() -> task.subtasks + newItems
@@ -127,7 +153,8 @@ fun TaskEditorSheet(
 
     ModalBottomSheet(
         onDismissRequest = {
-            if (task.title.isNotBlank()) onSave(task)
+            didFinishAction = true
+            saveClean(task)
             onDismiss()
         },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -218,7 +245,7 @@ fun TaskEditorSheet(
                                 Icon(Icons.Default.Block, contentDescription = "Won't Do")
                             }
                             IconButton(onClick = {
-                                onDelete(task)
+                                didFinishAction = true; onDelete(task)
                                 showOverflow = false
                                 onDismiss()
                             }) {
@@ -281,16 +308,20 @@ fun TaskEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val pColor = priorityColor(task.priority)
+                val todayIsoHeader = TaktDates.todayIso()
+                val isHeaderDone = TaktDates.isTaskDoneOnDate(task, todayIsoHeader)
                 Box(
                     modifier = Modifier
                         .size(22.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (task.completed) TaktPurple else Color.Transparent)
-                        .border(2.dp, if (task.completed) TaktPurple else pColor, RoundedCornerShape(6.dp))
-                        .clickable { updateTask(task.copy(completed = !task.completed)) },
+                        .background(if (isHeaderDone) TaktPurple else Color.Transparent)
+                        .border(2.dp, if (isHeaderDone) TaktPurple else pColor, RoundedCornerShape(6.dp))
+                        .clickable {
+                            updateTask(TaktDates.toggleTaskCompletion(task, todayIsoHeader, forceDone = !isHeaderDone))
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (task.completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    if (isHeaderDone) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
                 }
 
                 Spacer(Modifier.width(12.dp))
@@ -302,8 +333,9 @@ fun TaskEditorSheet(
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val displayIsoHeader = TaktDates.effectiveDueDateIso(task, todayIsoHeader)
                     val dateLabel = buildString {
-                        append(TaktDates.friendlyDateLabel(task.dueDateIso, isAr, settings.countdownMode))
+                        append(TaktDates.friendlyDateLabel(displayIsoHeader, isAr, settings.countdownMode))
                         if (!task.isAllDay && task.startMinutes != null) {
                             append(", ")
                             val sm = task.startMinutes ?: 0
@@ -406,6 +438,23 @@ fun TaskEditorSheet(
                     Spacer(Modifier.height(10.dp))
                 }
 
+                // Linked Parent Task badge with Unlink action
+                if (task.parentTaskId != null && !parentTaskTitle.isNullOrBlank()) {
+                    AssistChip(
+                        onClick = { updateTask(task.copy(parentTaskId = null)) },
+                        leadingIcon = { Icon(Icons.Default.AccountTree, null, tint = TaktPurpleGlow, modifier = Modifier.size(14.dp)) },
+                        label = {
+                            Text(
+                                (if (isAr) "مرتبطة بـ: " else "Parent: ") + parentTaskTitle,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        },
+                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Unlink", modifier = Modifier.size(14.dp)) }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 // Focus time badge if any
                 if (task.focusedMinutes > 0) {
                     Text(
@@ -416,11 +465,12 @@ fun TaskEditorSheet(
                     )
                 }
 
-                if (!task.isChecklistMode) {
+                run {
                     val descLines = task.description.split("\n")
                     val hasInlineChecks = descLines.any {
                         val tr = it.trimStart()
-                        tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [ ]" || tr == "- [x]"
+                        tr.startsWith("- [ ] ") || tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [ ]" || tr == "- [x]" ||
+                            tr.startsWith("# ") || tr.startsWith("## ") || tr.startsWith("### ")
                     }
                     if (!hasInlineChecks) {
                         BasicTextField(
@@ -433,7 +483,8 @@ fun TaskEditorSheet(
                             textStyle = TextStyle(
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
                                 fontSize = (15f * settings.fontSizeScale).sp,
-                                lineHeight = (22f * settings.fontSizeScale).sp
+                                lineHeight = (22f * settings.fontSizeScale).sp,
+                                textDirection = TextDirection.Content
                             ),
                             cursorBrush = SolidColor(TaktPurple),
                             decorationBox = { inner ->
@@ -446,12 +497,13 @@ fun TaskEditorSheet(
                                 }
                                 inner()
                             },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = if (task.isChecklistMode) 36.dp else 120.dp)
                         )
                     } else {
-                        // Single unified TickTick-style editor: normal text lines + real clickable checkboxes mixed inline (no raw '- [ ] ' or duplicate box!)
+                        // Single unified TickTick-style editor: inline checkboxes behave purely as text (never complete parent task) and Backspace removes checkbox & blank lines!
+                        val sentinel = "\u200B"
                         Column(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = if (task.isChecklistMode) 36.dp else 120.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             descLines.forEachIndexed { idx, rawLine ->
@@ -468,31 +520,39 @@ fun TaskEditorSheet(
                                     }
                                 }
 
-                                val setLineValue: (String) -> Unit = { typed ->
-                                    if (typed.contains("\n")) {
-                                        val before = typed.substringBefore("\n")
-                                        val after = typed.substringAfter("\n")
-                                        val mut = descLines.toMutableList()
-                                        if (isCheckLine && before.isBlank() && after.isBlank()) {
-                                            // Pressing Enter on an empty checkbox converts it back to a plain line
-                                            mut[idx] = ""
-                                            pendingFocusLineIdx = idx
+                                val handleBackspaceAtStart: () -> Unit = {
+                                    val mut = descLines.toMutableList()
+                                    if (isCheckLine) {
+                                        // 1st Backspace removes the checkbox, keeping any text on the line
+                                        mut[idx] = lineText
+                                        pendingFocusLineIdx = idx
+                                        undoStack = (undoStack + task.description).takeLast(15)
+                                        redoStack = emptyList()
+                                        updateTask(task.copy(description = mut.joinToString("\n")))
+                                    } else if (mut.size > 1) {
+                                        if (idx > 0) {
+                                            // Backspace on blank/start of plain line removes the line & merges into previous
+                                            val prev = mut[idx - 1]
+                                            mut[idx - 1] = if (lineText.isEmpty()) prev else prev + lineText
+                                            mut.removeAt(idx)
+                                            pendingFocusLineIdx = idx - 1
                                         } else {
-                                            mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + before else before
-                                            val newLine = if (isCheckLine) "- [ ] $after" else after
-                                            mut.add(idx + 1, newLine)
-                                            pendingFocusLineIdx = idx + 1
+                                            mut.removeAt(0)
+                                            pendingFocusLineIdx = 0
                                         }
                                         undoStack = (undoStack + task.description).takeLast(15)
                                         redoStack = emptyList()
                                         updateTask(task.copy(description = mut.joinToString("\n")))
-                                    } else {
-                                        val mut = descLines.toMutableList()
-                                        mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + typed else typed
-                                        undoStack = (undoStack + task.description).takeLast(15)
-                                        redoStack = emptyList()
-                                        updateTask(task.copy(description = mut.joinToString("\n")))
                                     }
+                                }
+
+                                val displayText = sentinel + lineText
+                                var tfv by remember(idx, isCheckLine) {
+                                    mutableStateOf(TextFieldValue(displayText, TextRange(displayText.length)))
+                                }
+                                if (tfv.text != displayText) {
+                                    val newSel = tfv.selection.start.coerceIn(1, displayText.length)
+                                    tfv = TextFieldValue(displayText, TextRange(newSel))
                                 }
 
                                 Row(
@@ -507,26 +567,82 @@ fun TaskEditorSheet(
                                                 mut[idx] = (if (nextChecked) "- [x] " else "- [ ] ") + lineText
                                                 updateTask(task.copy(description = mut.joinToString("\n")))
                                             },
-                                            modifier = Modifier.size(30.dp)
+                                            modifier = Modifier.size(22.dp).scale(0.82f)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                     }
                                     BasicTextField(
-                                        value = lineText,
-                                        onValueChange = setLineValue,
-                                        textStyle = TextStyle(
-                                            color = if (isChecked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.90f),
-                                            fontSize = (15f * settings.fontSizeScale).sp,
-                                            lineHeight = (22f * settings.fontSizeScale).sp,
-                                            fontWeight = if (!isCheckLine && lineText.isNotBlank() && (idx == 0 || descLines.getOrNull(idx - 1)?.isBlank() == true)) FontWeight.SemiBold else FontWeight.Normal,
-                                            textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None
-                                        ),
+                                        value = tfv,
+                                        onValueChange = { incoming ->
+                                            val raw = incoming.text
+                                            // Soft keyboard Backspace at start deleted the invisible sentinel!
+                                            if (!raw.startsWith(sentinel)) {
+                                                handleBackspaceAtStart()
+                                                return@BasicTextField
+                                            }
+                                            val typed = raw.removePrefix(sentinel)
+                                            if (typed.contains("\n")) {
+                                                val before = typed.substringBefore("\n")
+                                                val after = typed.substringAfter("\n")
+                                                val mut = descLines.toMutableList()
+                                                if (isCheckLine && before.isBlank() && after.isBlank()) {
+                                                    mut[idx] = ""
+                                                    pendingFocusLineIdx = idx
+                                                } else {
+                                                    mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + before else before
+                                                    val newLine = if (isCheckLine) "- [ ] $after" else after
+                                                    mut.add(idx + 1, newLine)
+                                                    pendingFocusLineIdx = idx + 1
+                                                }
+                                                undoStack = (undoStack + task.description).takeLast(15)
+                                                redoStack = emptyList()
+                                                updateTask(task.copy(description = mut.joinToString("\n")))
+                                            } else {
+                                                tfv = incoming
+                                                val mut = descLines.toMutableList()
+                                                mut[idx] = if (isCheckLine) (if (isChecked) "- [x] " else "- [ ] ") + typed else typed
+                                                undoStack = (undoStack + task.description).takeLast(15)
+                                                redoStack = emptyList()
+                                                updateTask(task.copy(description = mut.joinToString("\n")))
+                                            }
+                                        },
+                                        textStyle = run {
+                                            val hLevel = when {
+                                                !isCheckLine && lineText.startsWith("### ") -> 3
+                                                !isCheckLine && lineText.startsWith("## ") -> 2
+                                                !isCheckLine && lineText.startsWith("# ") -> 1
+                                                else -> 0
+                                            }
+                                            val fSize = when (hLevel) {
+                                                1 -> 21f
+                                                2 -> 18.5f
+                                                3 -> 16.5f
+                                                else -> 15f
+                                            }
+                                            TextStyle(
+                                                color = when {
+                                                    isChecked -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                    hLevel > 0 -> TaktPurpleGlow
+                                                    else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.90f)
+                                                },
+                                                fontSize = (fSize * settings.fontSizeScale).sp,
+                                                lineHeight = ((fSize + 7f) * settings.fontSizeScale).sp,
+                                                fontWeight = if (hLevel > 0) FontWeight.Bold else FontWeight.Normal,
+                                                textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                                                textDirection = TextDirection.Content
+                                            )
+                                        },
                                         cursorBrush = SolidColor(TaktPurple),
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(vertical = 4.dp)
                                             .focusRequester(rowFocus)
+                                            .onPreviewKeyEvent { ev ->
+                                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace && tfv.selection.start <= 1 && tfv.selection.collapsed) {
+                                                    handleBackspaceAtStart()
+                                                    true
+                                                } else false
+                                            }
                                             .onFocusChanged { fs ->
                                                 if (fs.isFocused) focusedDescLineIdx = idx
                                             },
@@ -545,34 +661,9 @@ fun TaskEditorSheet(
                             }
                         }
                     }
-                } else {
-                    // Keep a clean Description field above checklist items
-                    BasicTextField(
-                        value = task.description,
-                        onValueChange = { next ->
-                            undoStack = (undoStack + task.description).takeLast(15)
-                            redoStack = emptyList()
-                            updateTask(task.copy(description = next))
-                        },
-                        textStyle = TextStyle(
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                            fontSize = (14.5f * settings.fontSizeScale).sp,
-                            lineHeight = (20f * settings.fontSizeScale).sp
-                        ),
-                        cursorBrush = SolidColor(TaktPurple),
-                        decorationBox = { inner ->
-                            if (task.description.isEmpty()) {
-                                Text(
-                                    if (isAr) "أضف وصفاً..." else "Description...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    fontSize = 14.5.sp
-                                )
-                            }
-                            inner()
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                    )
-
+                }
+                if (task.isChecklistMode) {
+                    Spacer(Modifier.height(6.dp))
                     // Interactive borderless Checklist Mode (Enter adds a new checkbox item)
                     var focusSubtaskId by remember { mutableStateOf<String?>(null) }
                     val addEmptyBelow: (String?) -> Unit = { afterId ->
@@ -597,6 +688,7 @@ fun TaskEditorSheet(
                         ) {
                             Checkbox(
                                 checked = st.completed,
+                                modifier = Modifier.size(24.dp).scale(0.84f),
                                 onCheckedChange = { checked ->
                                     val next = task.subtasks.map {
                                         if (it.id == st.id) it.copy(completed = checked) else it
@@ -645,7 +737,8 @@ fun TaskEditorSheet(
                                 textStyle = androidx.compose.ui.text.TextStyle(
                                     color = if (st.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                                     fontSize = 15.sp,
-                                    textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None
+                                    textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                    textDirection = TextDirection.Content
                                 ),
                                 cursorBrush = androidx.compose.ui.graphics.SolidColor(TaktPurpleGlow),
                                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -807,8 +900,8 @@ fun TaskEditorSheet(
                     }
                     IconButton(onClick = {
                         val mut = if (task.description.isEmpty()) mutableListOf() else task.description.split("\n").toMutableList()
-                        val targetIdx = focusedDescLineIdx
-                        if (targetIdx != null && targetIdx in mut.indices) {
+                        val targetIdx = focusedDescLineIdx?.takeIf { it in mut.indices } ?: mut.lastIndex.takeIf { it >= 0 }
+                        if (targetIdx != null) {
                             val tr = mut[targetIdx].trimStart()
                             val isUn = tr.startsWith("- [ ] ") || tr == "- [ ]"
                             val isCh = tr.startsWith("- [x] ") || tr.startsWith("- [X] ") || tr == "- [x]" || tr == "- [X]"
@@ -820,7 +913,7 @@ fun TaskEditorSheet(
                             pendingFocusLineIdx = targetIdx
                         } else {
                             mut.add("- [ ] ")
-                            pendingFocusLineIdx = mut.lastIndex
+                            pendingFocusLineIdx = 0
                         }
                         updateTask(task.copy(description = mut.joinToString("\n")))
                     }) {
@@ -884,7 +977,8 @@ fun TaskEditorSheet(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable {
-                            if (canSave) onSave(task)
+                            didFinishAction = true
+                            if (canSave) saveClean(task)
                             onDismiss()
                         }
                 ) {
@@ -903,7 +997,7 @@ fun TaskEditorSheet(
 
     if (showQuickTimeDialog) {
         InteractiveTimelineDialog(
-            dateIso = task.dueDateIso.ifBlank { TaktDates.todayIso() },
+            dateIso = TaktDates.effectiveDueDateIso(task, TaktDates.todayIso()).ifBlank { TaktDates.todayIso() },
             initialStartMin = task.startMinutes ?: 9 * 60,
             initialDurationMin = task.durationMinutes.coerceIn(15, 1440),
             is24h = is24h,
@@ -947,7 +1041,7 @@ internal fun DateDurationSheet(
 ) {
     val isAr = settings.language == "ar"
     var tab by remember { mutableIntStateOf(0) } // 0=Date, 1=Duration
-    var dateIso by remember { mutableStateOf(task.dueDateIso.ifBlank { TaktDates.todayIso() }) }
+    var dateIso by remember { mutableStateOf(TaktDates.effectiveDueDateIso(task, TaktDates.todayIso()).ifBlank { TaktDates.todayIso() }) }
     var endDateIso by remember { mutableStateOf(task.endDateIso.ifBlank { dateIso }) }
     var isAllDay by remember { mutableStateOf(task.isAllDay) }
     var startMin by remember { mutableIntStateOf(task.startMinutes ?: 15 * 60) }

@@ -619,6 +619,68 @@ object TaktDates {
         if (task.repeatRule == RepeatRule.NONE) task.completed
         else dateIso in task.completedDates
 
+    fun isTaskOverdue(task: TaskItem, todayIso: String): Boolean =
+        !task.wontDo &&
+            task.dueDateIso.isNotBlank() &&
+            !isTaskDoneOnDate(task, todayIso) &&
+            task.repeatRule == RepeatRule.NONE &&
+            task.dueDateIso < todayIso
+
+    fun isTaskDueToday(task: TaskItem, todayIso: String): Boolean =
+        !task.wontDo &&
+            task.dueDateIso.isNotBlank() &&
+            (isTaskOverdue(task, todayIso) || taskOccursOnDate(task, todayIso))
+
+    fun effectiveDueDateIso(task: TaskItem, todayIso: String): String {
+        if (task.dueDateIso.isBlank() || task.repeatRule == RepeatRule.NONE) return task.dueDateIso
+        if (task.dueDateIso >= todayIso) return task.dueDateIso
+        if (taskOccursOnDate(task, todayIso)) return todayIso
+        val probe = fromIso(todayIso) ?: return task.dueDateIso
+        for (step in 1..400) {
+            probe.add(Calendar.DAY_OF_YEAR, 1)
+            val cand = toIso(probe)
+            if (taskOccursOnDate(task, cand)) return cand
+        }
+        return task.dueDateIso
+    }
+
+    fun nextOccurrenceAfter(task: TaskItem, afterIso: String): String {
+        if (task.dueDateIso.isBlank() || task.repeatRule == RepeatRule.NONE) return task.dueDateIso
+        val probe = fromIso(afterIso) ?: return afterIso
+        for (step in 1..400) {
+            probe.add(Calendar.DAY_OF_YEAR, 1)
+            val cand = toIso(probe)
+            if (taskOccursOnDate(task, cand)) return cand
+        }
+        return afterIso
+    }
+
+    fun displayTaskTrailingLabel(
+        task: TaskItem,
+        todayIso: String,
+        isAr: Boolean,
+        is24h: Boolean,
+        countdownMode: Boolean = false
+    ): String {
+        if (!task.isAllDay && task.startMinutes != null && !isTaskOverdue(task, todayIso)) {
+            return formatMinutes(task.startMinutes, is24h)
+        }
+        val eff = effectiveDueDateIso(task, todayIso)
+        return if (eff.isNotBlank()) friendlyDateLabel(eff, isAr, countdownMode) else ""
+    }
+
+    fun toggleTaskCompletion(task: TaskItem, dateIso: String, forceDone: Boolean? = null): TaskItem {
+        return if (task.repeatRule != RepeatRule.NONE) {
+            val wasDone = dateIso in task.completedDates
+            val nextDone = forceDone ?: !wasDone
+            val nextDates = if (nextDone) (task.completedDates + dateIso).distinct() else (task.completedDates - dateIso)
+            task.copy(completed = false, completedDates = nextDates)
+        } else {
+            val nextDone = forceDone ?: !task.completed
+            task.copy(completed = nextDone)
+        }
+    }
+
     fun computeStreakForHabit(habit: HabitItem): Int {
         if (habit.completedDates.isEmpty()) return 0
         val doneSet = habit.completedDates.toSet()

@@ -90,12 +90,18 @@
                 <action android:name="com.nexohub.takt.WIDGET_NEXT_WEEK" />
                 <action android:name="com.nexohub.takt.WIDGET_SELECT_DAY" />
                 <action android:name="com.nexohub.takt.WIDGET_TOGGLE_TASK" />
+                <action android:name="com.nexohub.takt.WIDGET_ITEM_CLICK" />
                 <action android:name="com.nexohub.takt.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/takt_widget_info" />
         </receiver>
+
+        <service
+            android:name=".widget.TaktWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <receiver
             android:name=".widget.TaktHabitWidgetProvider"

@@ -89,7 +89,8 @@ fun MatrixScreen(
 
     fun formatMatrixTaskSub(t: TaskItem): String {
         if (t.dueDateIso.isBlank()) return ""
-        val day = TaktDates.friendlyDateLabel(t.dueDateIso, isAr, false)
+        val eff = TaktDates.effectiveDueDateIso(t, todayIso)
+        val day = TaktDates.friendlyDateLabel(eff, isAr, false)
         return if (!t.isAllDay && t.startMinutes != null) {
             val s = TaktDates.formatMinutes(t.startMinutes, is24h)
             val e = TaktDates.formatMinutes((t.startMinutes + t.durationMinutes).coerceAtMost(1440), is24h)
@@ -274,7 +275,7 @@ fun MatrixScreen(
                                                 var itemRootOrigin by remember { mutableStateOf(Offset.Zero) }
                                                 val sub = formatMatrixTaskSub(t)
                                                 val isBeingDragged = draggingTask?.id == t.id
-                                                val isOverdue = t.dueDateIso.isNotBlank() && t.dueDateIso < todayIso && !t.completed
+                                                val isOverdue = TaktDates.isTaskOverdue(t, todayIso)
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -450,15 +451,16 @@ fun MatrixScreen(
     // Full-Screen Quadrant View when tapping any quadrant title
     expandedQuadrant?.let { q ->
         val qColor = quadrantColor(q)
-        val qTasks = tasks.filter { !it.wontDo && it.quadrant == q && (showCompleted || !it.completed) }
+        val qTasks = tasks.filter { !it.wontDo && it.quadrant == q && (showCompleted || !TaktDates.isTaskDoneOnDate(it, todayIso)) }
         val next7Iso = TaktDates.offsetFromTodayIso(7)
+        val next7SetM = (1..7).map { TaktDates.offsetFromTodayIso(it) }.toSet()
         val sections = remember(qTasks, todayIso, next7Iso) {
-            val overdue = qTasks.filter { !it.completed && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
-            val today = qTasks.filter { !it.completed && it.dueDateIso == todayIso }
-            val next7 = qTasks.filter { !it.completed && it.dueDateIso > todayIso && it.dueDateIso <= next7Iso }
-            val later = qTasks.filter { !it.completed && it.dueDateIso > next7Iso }
-            val noDate = qTasks.filter { !it.completed && it.dueDateIso.isBlank() }
-            val done = qTasks.filter { it.completed }
+            val overdue = qTasks.filter { TaktDates.isTaskOverdue(it, todayIso) }
+            val today = qTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) && !TaktDates.isTaskOverdue(it, todayIso) && TaktDates.taskOccursOnDate(it, todayIso) }
+            val next7 = qTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) && !TaktDates.isTaskOverdue(it, todayIso) && !TaktDates.taskOccursOnDate(it, todayIso) && next7SetM.any { d -> TaktDates.taskOccursOnDate(it, d) } }
+            val later = qTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) && it.dueDateIso > next7Iso && !TaktDates.taskOccursOnDate(it, todayIso) && next7SetM.none { d -> TaktDates.taskOccursOnDate(it, d) } }
+            val noDate = qTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) && it.dueDateIso.isBlank() }
+            val done = qTasks.filter { TaktDates.isTaskDoneOnDate(it, todayIso) }
             buildList {
                 if (overdue.isNotEmpty()) add("OVERDUE" to overdue)
                 if (today.isNotEmpty()) add("TODAY" to today)

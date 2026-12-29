@@ -86,6 +86,17 @@ fun TaktApp(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var state by remember { mutableStateOf(repo.loadState()) }
+    val latestState by rememberUpdatedState(state)
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                state = repo.loadState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var cloudSession by remember { mutableStateOf(supabase?.loadSession() ?: SupabaseSession()) }
     var syncRevision by remember { mutableIntStateOf(0) }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -275,7 +286,7 @@ fun TaktApp(
     val todayIso = TaktDates.todayIso()
     val tomorrowIso = TaktDates.offsetFromTodayIso(1)
     val next7Set = (0..6).map { TaktDates.offsetFromTodayIso(it) }.toSet()
-    val overdueCount = state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+    val overdueCount = state.tasks.count { TaktDates.isTaskOverdue(it, todayIso) }
 
     // Compute visible tabs respecting maxTabs (4 or 5) & overflow into ... More
     val orderedVisible = state.settings.tabOrder.filter { it in state.settings.visibleTabs }
@@ -283,7 +294,7 @@ fun TaktApp(
     val overflowTabs = orderedVisible.drop(state.settings.maxTabs)
 
     // Filter tasks for Tasks tab
-    val filteredTasks = remember(state.tasks, activeSmartList, activeListFilter, activeTagFilter, activeCustomFilter, showCompleted, sortByPriority) {
+    val filteredTasks = remember(state.tasks, activeSmartList, activeListFilter, activeTagFilter, activeCustomFilter, showCompleted, sortByPriority, todayIso) {
         val base = when {
             activeCustomFilter != null -> {
                 val fl = activeCustomFilter ?: return@remember emptyList()
@@ -296,16 +307,17 @@ fun TaktApp(
             }
             activeListFilter != null -> state.tasks.filter { it.listName == activeListFilter && !it.wontDo }
             activeTagFilter != null -> state.tasks.filter { activeTagFilter in it.tags && !it.wontDo }
-            activeSmartList == SmartListType.TODAY -> state.tasks.filter { !it.wontDo && it.dueDateIso.isNotBlank() && (it.dueDateIso <= todayIso || TaktDates.taskOccursOnDate(it, todayIso)) }
-            activeSmartList == SmartListType.TOMORROW -> state.tasks.filter { !it.wontDo && it.dueDateIso == tomorrowIso }
-            activeSmartList == SmartListType.NEXT_7_DAYS -> state.tasks.filter { !it.wontDo && it.dueDateIso in next7Set }
+            activeSmartList == SmartListType.TODAY -> state.tasks.filter { TaktDates.isTaskDueToday(it, todayIso) }
+            activeSmartList == SmartListType.TOMORROW -> state.tasks.filter { !it.wontDo && TaktDates.taskOccursOnDate(it, tomorrowIso) }
+            activeSmartList == SmartListType.NEXT_7_DAYS -> state.tasks.filter { !it.wontDo && next7Set.any { d -> TaktDates.taskOccursOnDate(it, d) } }
             activeSmartList == SmartListType.WONT_DO -> state.tasks.filter { it.wontDo }
             activeSmartList == SmartListType.COMPLETED -> state.tasks.filter { TaktDates.isTaskDoneOnDate(it, todayIso) }
             else -> state.tasks.filter { !it.wontDo }
         }
-        val filtered = if (showCompleted || activeSmartList == SmartListType.COMPLETED) base else base.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) }
+        val checkIso = if (activeSmartList == SmartListType.TOMORROW) tomorrowIso else todayIso
+        val filtered = if (showCompleted || activeSmartList == SmartListType.COMPLETED) base else base.filter { !TaktDates.isTaskDoneOnDate(it, checkIso) }
         filtered.sortedWith(
-            compareBy<TaskItem> { TaktDates.isTaskDoneOnDate(it, todayIso) }
+            compareBy<TaskItem> { TaktDates.isTaskDoneOnDate(it, checkIso) }
                 .thenByDescending { it.pinned }
                 .thenByDescending { if (sortByPriority) it.priority.level else 0 }
         )
@@ -430,11 +442,11 @@ fun TaktApp(
                             ) { sl ->
                                 val selected = activeSmartList == sl && activeListFilter == null && activeTagFilter == null && activeCustomFilter == null
                                 val count = when (sl) {
-                                    SmartListType.TODAY -> state.tasks.count { !it.completed && !it.wontDo && (it.dueDateIso.isBlank() || it.dueDateIso <= todayIso) }
-                                    SmartListType.TOMORROW -> state.tasks.count { !it.completed && !it.wontDo && it.dueDateIso == tomorrowIso }
-                                    SmartListType.NEXT_7_DAYS -> state.tasks.count { !it.completed && !it.wontDo && it.dueDateIso in next7Set }
+                                    SmartListType.TODAY -> state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && TaktDates.isTaskDueToday(it, todayIso) }
+                                    SmartListType.TOMORROW -> state.tasks.count { !TaktDates.isTaskDoneOnDate(it, tomorrowIso) && !it.wontDo && TaktDates.taskOccursOnDate(it, tomorrowIso) }
+                                    SmartListType.NEXT_7_DAYS -> state.tasks.count { !it.wontDo && next7Set.any { d -> TaktDates.taskOccursOnDate(it, d) && !TaktDates.isTaskDoneOnDate(it, d) } }
                                     SmartListType.WONT_DO -> state.tasks.count { it.wontDo }
-                                    else -> state.tasks.count { !it.completed && !it.wontDo }
+                                    else -> state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo }
                                 }
                                 NavigationDrawerItem(
                                     selected = selected,
@@ -614,7 +626,7 @@ fun TaktApp(
                                     if (!folder.collapsed) {
                                         childLists.forEach { ln ->
                                             val meta = state.listMetas.find { it.name == ln }
-                                            val cnt = state.tasks.count { !it.completed && !it.wontDo && it.listName == ln }
+                                            val cnt = state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo && it.listName == ln }
                                             NavigationDrawerItem(
                                                 selected = activeListFilter == ln,
                                                 onClick = {
@@ -645,7 +657,7 @@ fun TaktApp(
                             }
                             items(ungroupedLists, key = { "list_$it" }) { ln ->
                                 val meta = state.listMetas.find { it.name == ln }
-                                val cnt = state.tasks.count { !it.completed && !it.wontDo && it.listName == ln }
+                                val cnt = state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo && it.listName == ln }
                                 var lMenu by remember { mutableStateOf(false) }
                                 val isDragging = draggingListName == ln
                                 NavigationDrawerItem(
@@ -812,7 +824,7 @@ fun TaktApp(
                                             leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
                                             text = { Text("Done") },
                                             onClick = {
-                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) { if (it.repeatRule != RepeatRule.NONE) it.copy(completedDates = (it.completedDates + todayIso).distinct()) else it.copy(completed = true) } else it }))
+                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it }))
                                                 selectedIds = emptySet(); showMultiMoreMenu = false
                                             }
                                         )
@@ -954,7 +966,7 @@ fun TaktApp(
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text(if (showCompleted) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
-                                                    onClick = { showCompleted = !showCompleted; showTasksMenu = false }
+                                                    onClick = { showCompleted = !showCompleted; if (showCompleted) collapsedSections = collapsedSections - "COMPLETED"; showTasksMenu = false }
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text(if (sortByPriority) (if (isAr) "إلغاء الترتيب بالأولوية" else "Default Sort") else (if (isAr) "ترتيب حسب الأولوية" else "Sort by Priority")) },
@@ -963,7 +975,7 @@ fun TaktApp(
                                                 DropdownMenuItem(
                                                     text = { Text(if (isAr) "مشاركة القائمة" else "Share List") },
                                                     onClick = {
-                                                        val body = filteredTasks.joinToString("\n") { (if (it.completed) "☑ " else "☐ ") + it.title }
+                                                        val body = filteredTasks.joinToString("\n") { (if (TaktDates.isTaskDoneOnDate(it, if (activeSmartList == SmartListType.TOMORROW) tomorrowIso else todayIso)) "☑ " else "☐ ") + it.title }
                                                         sharePlainText(ctx, "Takt Tasks", body)
                                                         showTasksMenu = false
                                                     }
@@ -996,12 +1008,12 @@ fun TaktApp(
                                 // Today Filter Chips: NO "All" chip; show ONLY when >= 2 non-empty categories exist
                                 if (activeSmartList == SmartListType.TODAY) {
                                     val hasOverdueCat = remember(state.tasks, todayIso) {
-                                        state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+                                        state.tasks.any { TaktDates.isTaskOverdue(it, todayIso) }
                                     }
                                     val hasTodayCat = remember(state.tasks, todayIso) {
-                                        state.tasks.any { !it.completed && !it.wontDo && it.dueDateIso == todayIso }
+                                        state.tasks.any { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo && TaktDates.taskOccursOnDate(it, todayIso) }
                                     }
-                                    val hasHabitCat = remember(state.habits, todayIso) { state.habits.any { TaktDates.habitOccursOnDate(it, todayIso) && todayIso !in it.completedDates } }
+                                    val hasHabitCat = remember(state.habits, todayIso, showCompleted) { state.habits.any { TaktDates.habitOccursOnDate(it, todayIso) && (showCompleted || todayIso !in it.completedDates) } }
                                     val chipList = remember(hasOverdueCat, hasTodayCat, hasHabitCat) {
                                         buildList {
                                             if (hasOverdueCat) add("Overdue")
@@ -1101,15 +1113,7 @@ fun TaktApp(
                                                             undoTaskState = t
                                                             playSoundTone(state.settings.soundTone, gentle = true)
                                                             persist(state.copy(tasks = state.tasks.map {
-    if (it.id == t.id) {
-        if (it.repeatRule != RepeatRule.NONE) {
-            val wasDone = todayIso in it.completedDates
-            val nextDates = if (wasDone) it.completedDates - todayIso else (it.completedDates + todayIso).distinct()
-            it.copy(completedDates = nextDates)
-        } else {
-            it.copy(completed = !it.completed)
-        }
-    } else it
+    if (it.id == t.id) TaktDates.toggleTaskCompletion(it, todayIso) else it
 }))
                                                         }
                                                     },
@@ -1133,22 +1137,31 @@ fun TaktApp(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                if (showDetails && (t.description.isNotBlank() || t.tags.isNotEmpty() || t.focusedMinutes > 0)) {
+                                                val rowParentTitle = t.parentTaskId?.let { pid -> state.tasks.find { it.id == pid }?.title }
+                                                if (showDetails && (t.description.isNotBlank() || t.tags.isNotEmpty() || t.focusedMinutes > 0 || !rowParentTitle.isNullOrBlank())) {
                                                     if (t.description.isNotBlank() && !state.settings.hideNote) {
                                                         Text(t.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     }
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         Text(t.listName, fontSize = 10.sp, color = TaktPurpleGlow)
+                                                        if (!rowParentTitle.isNullOrBlank()) Text("↳ $rowParentTitle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         t.tags.take(3).forEach { tg -> Text("#$tg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                                         if (t.focusedMinutes > 0) Text("🍅${t.focusedMinutes}m", fontSize = 10.sp, color = TaktPurpleGlow)
                                                     }
                                                 }
                                             }
-                                            if (t.dueDateIso.isNotBlank()) {
+                                            val trailLbl = TaktDates.displayTaskTrailingLabel(
+                                                task = t,
+                                                todayIso = todayIso,
+                                                isAr = isAr,
+                                                is24h = state.settings.timeFormat == TimeFormatMode.H24,
+                                                countdownMode = state.settings.countdownMode
+                                            )
+                                            if (trailLbl.isNotBlank()) {
                                                 Text(
-                                                    TaktDates.friendlyDateLabel(t.dueDateIso, isAr, state.settings.countdownMode),
+                                                    trailLbl,
                                                     fontSize = 11.sp,
-                                                    color = if (t.dueDateIso < todayIso && !t.completed) Color(0xFFEF4444) else TaktPurpleGlow
+                                                    color = if (TaktDates.isTaskOverdue(t, todayIso)) Color(0xFFEF4444) else TaktPurpleGlow
                                                 )
                                             }
                                         }
@@ -1161,8 +1174,8 @@ fun TaktApp(
                                 val todayTabKey = if (activeSmartList == SmartListType.TODAY && todayChip.isNotBlank()) todayChip else ""
                                 val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayTabKey, todayIso) {
                                     if (activeSmartList == SmartListType.TODAY) {
-                                        val overdue = activeTasks.filter { it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
-                                        val todayOnly = activeTasks.filter { it.dueDateIso.isBlank() || it.dueDateIso >= todayIso }
+                                        val overdue = activeTasks.filter { TaktDates.isTaskOverdue(it, todayIso) }
+                                        val todayOnly = activeTasks.filter { !TaktDates.isTaskOverdue(it, todayIso) }
                                         buildList {
                                             when (todayTabKey) {
                                                 "Overdue" -> if (overdue.isNotEmpty()) add("OVERDUE" to overdue)
@@ -1256,7 +1269,7 @@ fun TaktApp(
                                     val isHabitOnlyTab = activeSmartList == SmartListType.TODAY && activeSubTab == "Habit"
 
                                     if (isHabitOnlyTab) {
-                                        val pendingTodayHabits = state.habits.filter { TaktDates.habitOccursOnDate(it, todayIso) && todayIso !in it.completedDates }
+                                        val pendingTodayHabits = state.habits.filter { TaktDates.habitOccursOnDate(it, todayIso) && (showCompleted || todayIso !in it.completedDates) }
                                         if (pendingTodayHabits.isEmpty()) {
                                             item {
                                                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
@@ -1713,7 +1726,7 @@ fun TaktApp(
 
                             if (!showQuickAddBar && selectedIds.isEmpty()) {
                                 FloatingActionButton(
-                                    onClick = { showQuickAddBar = true },
+                                    onClick = { quickDateIso = if (activeSmartList == SmartListType.TOMORROW) tomorrowIso else todayIso; showQuickAddBar = true },
                                     shape = CircleShape,
                                     containerColor = TaktPurple,
                                     contentColor = Color.White,
@@ -1791,15 +1804,7 @@ fun TaktApp(
                             settings = state.settings,
                             onToggleTask = { t ->
                                 persist(state.copy(tasks = state.tasks.map {
-    if (it.id == t.id) {
-        if (it.repeatRule != RepeatRule.NONE) {
-            val wasDone = todayIso in it.completedDates
-            val nextDates = if (wasDone) it.completedDates - todayIso else (it.completedDates + todayIso).distinct()
-            it.copy(completedDates = nextDates)
-        } else {
-            it.copy(completed = !it.completed)
-        }
-    } else it
+    if (it.id == t.id) TaktDates.toggleTaskCompletion(it, todayIso) else it
 }))
                             },
                             onMoveToQuadrant = { t, q ->
@@ -1917,10 +1922,12 @@ fun TaktApp(
             }
         }
 
-        // Full-Screen Borderless Task Editor
+        // Full-Screen Borderless Task Editor (always hydrate latest task state by id to prevent stale edits)
         editorTask?.let { (draft, isNew) ->
+            val freshDraft = if (!isNew) state.tasks.find { it.id == draft.id } ?: draft else draft
+            val parentTitle = freshDraft.parentTaskId?.let { pid -> state.tasks.find { it.id == pid }?.title }
             TaskEditorSheet(
-                initial = draft,
+                initial = freshDraft,
                 allLists = state.lists,
                 allTags = state.tags,
                 settings = state.settings,
@@ -1928,14 +1935,17 @@ fun TaktApp(
                 onAddList = { ln -> if (ln !in state.lists) persist(state.copy(lists = state.lists + ln)) },
                 onAddTag = { tg -> if (tg !in state.tags) persist(state.copy(tags = state.tags + tg)) },
                 onSave = { saved ->
-                    val exists = state.tasks.any { it.id == saved.id }
-                    val next = if (exists) state.tasks.map { if (it.id == saved.id) saved else it } else state.tasks + saved
-                    persist(state.copy(tasks = next, tags = (state.tags + saved.tags).distinct()))
+                    val cur = latestState
+                    val clean = saved.copy(description = saved.description.replace("\u200B", ""))
+                    val exists = cur.tasks.any { it.id == clean.id }
+                    val next = if (exists) cur.tasks.map { if (it.id == clean.id) clean else it } else cur.tasks + clean
+                    persist(cur.copy(tasks = next, tags = (cur.tags + clean.tags).distinct()))
                 },
                 onDelete = { del -> persist(state.copy(tasks = state.tasks.filterNot { it.id == del.id })) },
                 onDuplicate = { src -> persist(state.copy(tasks = state.tasks + src.copy(id = java.util.UUID.randomUUID().toString()))) },
                 onStartFocus = { t -> focusLinkedTask = t; currentTab = AppTab.FOCUS },
                 onMoveTo = { t -> moveTargetTask = t },
+                parentTaskTitle = parentTitle,
                 onDismiss = { editorTask = null }
             )
         }
@@ -2280,11 +2290,19 @@ fun TaktApp(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (isAr) "إظهار المكتملة" else "Show Completed", modifier = Modifier.weight(1f))
-                            Switch(checked = showCompleted, onCheckedChange = { showCompleted = it })
+                            Switch(checked = showCompleted, onCheckedChange = { showCompleted = it; if (it) collapsedSections = collapsedSections - "COMPLETED" })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isAr) "تجميع حسب الأولوية" else "Group by Priority", modifier = Modifier.weight(1f))
-                            Switch(checked = groupByPriority, onCheckedChange = { groupByPriority = it })
+                            Text(
+                                if (activeSmartList == SmartListType.TODAY) {
+                                    if (isAr) "تجميع حسب الأولوية (للقوائم الأخرى)" else "Group by Priority (other lists)"
+                                } else {
+                                    if (isAr) "تجميع حسب الأولوية" else "Group by Priority"
+                                },
+                                color = if (activeSmartList == SmartListType.TODAY) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(checked = groupByPriority, onCheckedChange = { groupByPriority = it }, enabled = activeSmartList != SmartListType.TODAY)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (isAr) "ترتيب حسب الأولوية" else "Sort by Priority", modifier = Modifier.weight(1f))
@@ -2307,15 +2325,15 @@ fun TaktApp(
             var fPriority by remember { mutableStateOf<TaskPriority?>(null) }
             val previewCount = remember(state.tasks, kw, fList, fTag, fDate, fPriority, todayIso) {
                 state.tasks.count { t ->
-                    !t.completed && !t.wontDo &&
+                    !TaktDates.isTaskDoneOnDate(t, todayIso) && !t.wontDo &&
                         (fList.isBlank() || t.listName == fList) &&
                         (fTag.isBlank() || fTag in t.tags) &&
                         (fPriority == null || t.priority == fPriority) &&
                         (kw.isBlank() || t.title.contains(kw, ignoreCase = true) || t.description.contains(kw, ignoreCase = true)) &&
                         when (fDate) {
-                            "Today" -> t.dueDateIso == todayIso
-                            "Overdue" -> t.dueDateIso.isNotBlank() && t.dueDateIso < todayIso
-                            "Next7" -> t.dueDateIso in next7Set
+                            "Today" -> TaktDates.taskOccursOnDate(t, todayIso)
+                            "Overdue" -> TaktDates.isTaskOverdue(t, todayIso)
+                            "Next7" -> next7Set.any { d -> TaktDates.taskOccursOnDate(t, d) }
                             "NoDate" -> t.dueDateIso.isBlank()
                             else -> true
                         }
@@ -2463,7 +2481,7 @@ fun TaktApp(
                 val endM = (sm + rTask.durationMinutes) % 1440
                 "${TaktDates.formatMinutes(sm, is24hRem)} - ${TaktDates.formatMinutes(endM, is24hRem)}"
             } ?: ""
-            val dateStr = if (rTask.dueDateIso.isNotBlank()) TaktDates.friendlyDateLabel(rTask.dueDateIso, isAr) else ""
+            val dateStr = if (rTask.dueDateIso.isNotBlank()) TaktDates.friendlyDateLabel(TaktDates.effectiveDueDateIso(rTask, todayIso), isAr) else ""
 
             Dialog(
                 onDismissRequest = { reminderPopupTask = null },
@@ -2522,7 +2540,7 @@ fun TaktApp(
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
                                     Button(
                                         onClick = {
-                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) { if (it.repeatRule != RepeatRule.NONE) it.copy(completedDates = (it.completedDates + todayIso).distinct()) else it.copy(completed = true) } else it }))
+                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it }))
                                             reminderPopupTask = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),

@@ -91,7 +91,10 @@ class ReminderPopupActivity : ComponentActivity() {
         val dateStr = if (isHabit) {
             if (isAr) "اليوم" else "Today"
         } else {
-            initialTask?.dueDateIso?.takeIf { it.isNotBlank() }?.let { TaktDates.friendlyDateLabel(it, isAr) } ?: ""
+            initialTask?.let {
+                val eff = TaktDates.effectiveDueDateIso(it, TaktDates.todayIso())
+                if (eff.isNotBlank()) TaktDates.friendlyDateLabel(eff, isAr) else ""
+            } ?: ""
         }
         val timeRangeStr = if (isHabit) {
             habitTime
@@ -392,13 +395,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                                 repo.saveState(
                                                     cur.copy(
                                                         tasks = cur.tasks.map {
-                                                            if (it.id == taskId) {
-                                                                if (it.repeatRule != RepeatRule.NONE) {
-                                                                    it.copy(completedDates = (it.completedDates + todayIso).distinct())
-                                                                } else {
-                                                                    it.copy(completed = true)
-                                                                }
-                                                            } else it
+                                                            if (it.id == taskId) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it
                                                         }
                                                     )
                                                 )
