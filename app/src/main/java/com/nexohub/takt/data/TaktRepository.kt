@@ -14,7 +14,13 @@ class TaktRepository(private val context: Context) {
         val healed = parsed.tasks.map { t ->
             if (t.repeatRule != RepeatRule.NONE && t.completed) t.copy(completed = false) else t
         }
-        return if (healed != parsed.tasks) parsed.copy(tasks = healed) else parsed
+        val hasUpperHealth = parsed.lists.any { it.equals("Health", ignoreCase = true) && it != "Health" }
+        val hasHealthTasks = healed.any { it.listName == "Health" }
+        val cleanedLists = if (hasUpperHealth && !hasHealthTasks) parsed.lists.filterNot { it == "Health" } else parsed.lists
+        val cleanedMetas = if (hasUpperHealth && !hasHealthTasks) parsed.listMetas.filterNot { it.name == "Health" } else parsed.listMetas
+        return if (healed != parsed.tasks || cleanedLists != parsed.lists || cleanedMetas != parsed.listMetas) {
+            parsed.copy(tasks = healed, lists = cleanedLists, listMetas = cleanedMetas)
+        } else parsed
     }
 
     fun saveState(state: TaktState) {
