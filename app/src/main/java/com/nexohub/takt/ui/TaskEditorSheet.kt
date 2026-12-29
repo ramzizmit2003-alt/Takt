@@ -124,7 +124,7 @@ fun TaskEditorSheet(
             val existingTitles = task.subtasks.map { it.title.trim() }.toSet()
             val newItems = parsedLines
                 .filter { (title, _) -> title !in existingTitles }
-                .map { (title, done) -> SubtaskItem(title = title, done = done) }
+                .map { (title, done) -> SubtaskItem(title = title, completed = done) }
             val mergedSubs = when {
                 task.subtasks.isEmpty() && newItems.isNotEmpty() -> newItems
                 newItems.isNotEmpty() -> task.subtasks + newItems
