@@ -546,6 +546,33 @@ fun TaskEditorSheet(
                         }
                     }
                 } else {
+                    // Keep a clean Description field above checklist items
+                    BasicTextField(
+                        value = task.description,
+                        onValueChange = { next ->
+                            undoStack = (undoStack + task.description).takeLast(15)
+                            redoStack = emptyList()
+                            updateTask(task.copy(description = next))
+                        },
+                        textStyle = TextStyle(
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                            fontSize = (14.5f * settings.fontSizeScale).sp,
+                            lineHeight = (20f * settings.fontSizeScale).sp
+                        ),
+                        cursorBrush = SolidColor(TaktPurple),
+                        decorationBox = { inner ->
+                            if (task.description.isEmpty()) {
+                                Text(
+                                    if (isAr) "أضف وصفاً..." else "Description...",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    fontSize = 14.5.sp
+                                )
+                            }
+                            inner()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    )
+
                     // Interactive borderless Checklist Mode (Enter adds a new checkbox item)
                     var focusSubtaskId by remember { mutableStateOf<String?>(null) }
                     val addEmptyBelow: (String?) -> Unit = { afterId ->
@@ -653,7 +680,7 @@ fun TaskEditorSheet(
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    if (task.subtasks.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                         Checkbox(checked = false, onCheckedChange = null, enabled = false)
                         androidx.compose.foundation.text.BasicTextField(
                             value = newSubtask,

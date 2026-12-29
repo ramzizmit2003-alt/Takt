@@ -275,7 +275,7 @@ fun TaktApp(
     val todayIso = TaktDates.todayIso()
     val tomorrowIso = TaktDates.offsetFromTodayIso(1)
     val next7Set = (0..6).map { TaktDates.offsetFromTodayIso(it) }.toSet()
-    val overdueCount = state.tasks.count { !it.completed && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
+    val overdueCount = state.tasks.count { !TaktDates.isTaskDoneOnDate(it, todayIso) && !it.wontDo && it.dueDateIso.isNotBlank() && it.dueDateIso < todayIso }
 
     // Compute visible tabs respecting maxTabs (4 or 5) & overflow into ... More
     val orderedVisible = state.settings.tabOrder.filter { it in state.settings.visibleTabs }
@@ -300,13 +300,13 @@ fun TaktApp(
             activeSmartList == SmartListType.TOMORROW -> state.tasks.filter { !it.wontDo && it.dueDateIso == tomorrowIso }
             activeSmartList == SmartListType.NEXT_7_DAYS -> state.tasks.filter { !it.wontDo && it.dueDateIso in next7Set }
             activeSmartList == SmartListType.WONT_DO -> state.tasks.filter { it.wontDo }
-            activeSmartList == SmartListType.COMPLETED -> state.tasks.filter { it.completed }
+            activeSmartList == SmartListType.COMPLETED -> state.tasks.filter { TaktDates.isTaskDoneOnDate(it, todayIso) }
             else -> state.tasks.filter { !it.wontDo }
         }
-        val filtered = if (showCompleted || activeSmartList == SmartListType.COMPLETED) base else base.filter { !it.completed }
+        val filtered = if (showCompleted || activeSmartList == SmartListType.COMPLETED) base else base.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) }
         filtered.sortedWith(
-            compareByDescending<TaskItem> { it.pinned }
-                .thenBy { it.completed }
+            compareBy<TaskItem> { TaktDates.isTaskDoneOnDate(it, todayIso) }
+                .thenByDescending { it.pinned }
                 .thenByDescending { if (sortByPriority) it.priority.level else 0 }
         )
     }
@@ -1156,8 +1156,8 @@ fun TaktApp(
                                 }
 
                                 // Collapsible sectioned Tasks List + Inline Today's Habit section
-                                val activeTasks = filteredTasks.filter { !it.completed }
-                                val doneTasks = filteredTasks.filter { it.completed }
+                                val activeTasks = filteredTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) }
+                                val doneTasks = filteredTasks.filter { TaktDates.isTaskDoneOnDate(it, todayIso) }
                                 val todayTabKey = if (activeSmartList == SmartListType.TODAY && todayChip.isNotBlank()) todayChip else ""
                                 val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayTabKey, todayIso) {
                                     if (activeSmartList == SmartListType.TODAY) {

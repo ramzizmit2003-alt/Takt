@@ -10,7 +10,11 @@ class TaktRepository(private val context: Context) {
 
     fun loadState(): TaktState {
         val raw = prefs.getString("state_json", null) ?: return TaktState()
-        return runCatching { parseState(JSONObject(raw)) }.getOrDefault(TaktState())
+        val parsed = runCatching { parseState(JSONObject(raw)) }.getOrDefault(TaktState())
+        val healed = parsed.tasks.map { t ->
+            if (t.repeatRule != RepeatRule.NONE && t.completed) t.copy(completed = false) else t
+        }
+        return if (healed != parsed.tasks) parsed.copy(tasks = healed) else parsed
     }
 
     fun saveState(state: TaktState) {
