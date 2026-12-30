@@ -27,6 +27,16 @@ data class SupabaseSession(
     val isSignedIn: Boolean get() = userId.isNotBlank() && email.isNotBlank()
 }
 
+data class InboxTaskItem(
+    val id: String,
+    val sourceApp: String = "ember",
+    val title: String,
+    val quadrant: String = "DO_FIRST",
+    val priority: String = "NONE",
+    val tags: List<String> = emptyList(),
+    val createdAt: String = ""
+)
+
 sealed class CloudResult<out T> {
     data class Ok<T>(val value: T) : CloudResult<T>()
     data class Err(val message: String) : CloudResult<Nothing>()
@@ -39,6 +49,7 @@ class SupabaseAuthAndSync(private val context: Context) {
         const val SUPABASE_PUBLISHABLE_KEY = "sb_publishable_6zsD6ywEsuWKFeFTg2PSEg__lchADCX"
         const val REDIRECT_URI = "com.nexohub.takt://auth/callback"
         private const val TABLE = "takt_backups"
+        private const val INBOX_TABLE = "takt_inbox"
         private const val PREFS_NAME = "takt_supabase_auth"
 
         private const val KEY_ACCESS = "access_token"
@@ -198,6 +209,107 @@ class SupabaseAuthAndSync(private val context: Context) {
             prefs.edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis()).apply()
             CloudResult.Ok(dataObj.toString() to updatedAt)
         }.getOrElse { e -> CloudResult.Err(e.message ?: "Download failed") }
+    }
+
+    suspend fun fetchPendingInboxTasks(): CloudResult<List<InboxTaskItem>> = withContext(Dispatchers.IO) {
+        val tokenRes = ensureValidAccessToken()
+        val accessToken = when (tokenRes) {
+            is CloudResult.Ok -> tokenRes.value
+            is CloudResult.Err -> return@withContext CloudResult.Err(tokenRes.message)
+        }
+        val userId = prefs.getString(KEY_USER_ID, "").orEmpty()
+        if (userId.isBlank()) return@withContext CloudResult.Err("Not signed in")
+
+        runCatching {
+            val encodedId = URLEncoder.encode(userId, "UTF-8")
+            val url = URL("$SUPABASE_URL/rest/v1/$INBOX_TABLE?user_id=eq.$encodedId&status=eq.pending&order=created_at.asc")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            conn.disconnect()
+
+            if (code !in 200..299) {
+                return@runCatching CloudResult.Err("HTTP $code: ${text.take(180)}")
+            }
+            val arr = JSONArray(text)
+            val result = mutableListOf<InboxTaskItem>()
+            for (i in 0 until arr.length()) {
+                val row = arr.optJSONObject(i) ?: continue
+                val id = row.optString("id", "").trim()
+                val title = row.optString("title", "").trim()
+                if (id.isBlank() || title.isBlank()) continue
+                val sourceApp = row.optString("source_app", "ember").trim().ifBlank { "ember" }
+                val quadrant = row.optString("quadrant", "DO_FIRST").trim().uppercase(Locale.US)
+                val priority = row.optString("priority", "NONE").trim().uppercase(Locale.US)
+                val tagsList = mutableListOf<String>()
+                val tagsArr = row.optJSONArray("tags")
+                if (tagsArr != null) {
+                    for (t in 0 until tagsArr.length()) {
+                        val tag = tagsArr.optString(t, "").trim().removePrefix("#")
+                        if (tag.isNotBlank()) tagsList.add(tag)
+                    }
+                }
+                val createdAt = row.optString("created_at", "")
+                result.add(
+                    InboxTaskItem(
+                        id = id,
+                        sourceApp = sourceApp,
+                        title = title,
+                        quadrant = quadrant,
+                        priority = priority,
+                        tags = tagsList.distinct(),
+                        createdAt = createdAt
+                    )
+                )
+            }
+            CloudResult.Ok(result)
+        }.getOrElse { e -> CloudResult.Err(e.message ?: "Inbox fetch failed") }
+    }
+
+    suspend fun markInboxTaskImported(inboxId: String): CloudResult<Unit> = withContext(Dispatchers.IO) {
+        val tokenRes = ensureValidAccessToken()
+        val accessToken = when (tokenRes) {
+            is CloudResult.Ok -> tokenRes.value
+            is CloudResult.Err -> return@withContext CloudResult.Err(tokenRes.message)
+        }
+        if (inboxId.isBlank()) return@withContext CloudResult.Err("Empty inbox id")
+
+        runCatching {
+            val encodedId = URLEncoder.encode(inboxId, "UTF-8")
+            val url = URL("$SUPABASE_URL/rest/v1/$INBOX_TABLE?id=eq.$encodedId")
+            val body = JSONObject().apply {
+                put("status", "imported")
+                put("imported_at", nowIsoUtc())
+            }
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PATCH"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                doOutput = true
+                setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "return=minimal")
+            }
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                conn.disconnect()
+                CloudResult.Ok(Unit)
+            } else {
+                val errBody = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+                conn.disconnect()
+                CloudResult.Err("HTTP $code: ${errBody.take(180)}")
+            }
+        }.getOrElse { e -> CloudResult.Err(e.message ?: "Inbox mark failed") }
     }
 
     suspend fun signOut(): CloudResult<Unit> = withContext(Dispatchers.IO) {

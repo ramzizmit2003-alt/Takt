@@ -92,6 +92,11 @@ fun TaktApp(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 state = repo.loadState()
+                if (supabase != null && supabase.loadSession().isSignedIn) {
+                    scope.launch {
+                        syncInboxFromSupabase(notifyOnSuccess = true)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -102,6 +107,91 @@ fun TaktApp(
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudStatusMsg by remember { mutableStateOf("") }
     var cloudStatusIsError by remember { mutableStateOf(false) }
+    var inboxSyncRunning by remember { mutableStateOf(false) }
+
+    suspend fun syncInboxFromSupabase(notifyOnSuccess: Boolean = false): Int {
+        if (supabase == null || !cloudSession.isSignedIn || inboxSyncRunning) return 0
+        inboxSyncRunning = true
+        return try {
+            when (val res = supabase.fetchPendingInboxTasks()) {
+                is CloudResult.Ok -> {
+                    val items = res.value
+                    if (items.isEmpty()) return 0
+
+                    val current = latestState
+                    val existingIds = current.tasks.map { it.id }.toMutableSet()
+                    val newTasks = mutableListOf<TaskItem>()
+                    val ackIds = mutableListOf<String>()
+
+                    for (item in items) {
+                        val prefix = item.sourceApp.lowercase(java.util.Locale.US)
+                            .replace(Regex("[^a-z0-9]+"), "")
+                            .ifBlank { "ember" }
+                        val taskId = "${prefix}_${item.id}"
+                        if (taskId in existingIds) {
+                            // Already imported locally earlier; safe to mark imported in Supabase
+                            ackIds.add(item.id)
+                            continue
+                        }
+                        val parsedQuadrant = runCatching { Quadrant.valueOf(item.quadrant) }
+                            .getOrDefault(Quadrant.DO_FIRST)
+                        val parsedPriority = runCatching { TaskPriority.valueOf(item.priority) }
+                            .getOrDefault(TaskPriority.NONE)
+                        val cleanTags = item.tags.map { it.trim().removePrefix("#") }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                        newTasks.add(
+                            TaskItem(
+                                id = taskId,
+                                title = item.title.trim(),
+                                listName = "Inbox",
+                                priority = parsedPriority,
+                                quadrant = parsedQuadrant,
+                                dueDateIso = "",
+                                isAllDay = true,
+                                tags = cleanTags
+                            )
+                        )
+                        existingIds.add(taskId)
+                        ackIds.add(item.id)
+                    }
+
+                    // 1) Save merged tasks locally BEFORE acknowledging in Supabase
+                    if (newTasks.isNotEmpty()) {
+                        val mergedTags = (current.tags + newTasks.flatMap { it.tags }).distinct()
+                        val updated = current.copy(
+                            tasks = newTasks + current.tasks,
+                            tags = mergedTags
+                        )
+                        state = updated
+                        repo.saveState(updated)
+                        TaskReminderScheduler.rescheduleAll(ctx)
+                        onStateSaved()
+                        if (cloudSession.autoSync) {
+                            syncRevision++
+                        }
+                        if (notifyOnSuccess) {
+                            cloudStatusIsError = false
+                            cloudStatusMsg = if (updated.settings.language == "ar") {
+                                "تم استيراد ${newTasks.size} مهمة جديدة من Ember"
+                            } else {
+                                "Imported ${newTasks.size} new task(s) from Ember"
+                            }
+                        }
+                    }
+
+                    // 2) Mark each locally-persisted task as imported in takt_inbox
+                    for (inboxId in ackIds) {
+                        supabase.markInboxTaskImported(inboxId)
+                    }
+                    newTasks.size
+                }
+                is CloudResult.Err -> 0
+            }
+        } finally {
+            inboxSyncRunning = false
+        }
+    }
 
     LaunchedEffect(authVersion) {
         if (supabase != null) {
@@ -145,6 +235,7 @@ fun TaktApp(
                             cloudStatusMsg = res.message
                         }
                     }
+                    syncInboxFromSupabase(notifyOnSuccess = true)
                     cloudBusy = false
                 }
             }
@@ -2047,12 +2138,17 @@ fun TaktApp(
                         scope.launch {
                             cloudBusy = true
                             cloudStatusMsg = ""
-                            val payload = repo.exportJson(state)
+                            val importedCount = syncInboxFromSupabase(notifyOnSuccess = false)
+                            val payload = repo.exportJson(latestState)
                             when (val res = supabase.uploadBackup(payload)) {
                                 is CloudResult.Ok -> {
                                     cloudSession = supabase.loadSession()
                                     cloudStatusIsError = false
-                                    cloudStatusMsg = if (isAr) "تم حفظ النسخة في السحابة بنجاح" else "Cloud backup saved"
+                                    cloudStatusMsg = if (isAr) {
+                                        if (importedCount > 0) "تم استيراد $importedCount مهمة وحفظ النسخة في السحابة" else "تم حفظ النسخة في السحابة بنجاح"
+                                    } else {
+                                        if (importedCount > 0) "Imported $importedCount task(s) & backed up" else "Cloud backup saved"
+                                    }
                                 }
                                 is CloudResult.Err -> {
                                     cloudStatusIsError = true
@@ -2097,6 +2193,7 @@ fun TaktApp(
                                     cloudStatusMsg = res.message
                                 }
                             }
+                            syncInboxFromSupabase(notifyOnSuccess = true)
                             cloudBusy = false
                         }
                     }
