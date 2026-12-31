@@ -88,20 +88,6 @@ fun TaktApp(
     var state by remember { mutableStateOf(repo.loadState()) }
     val latestState by rememberUpdatedState(state)
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                state = repo.loadState()
-                if (supabase != null && supabase.loadSession().isSignedIn) {
-                    scope.launch {
-                        syncInboxFromSupabase(notifyOnSuccess = true)
-                    }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     var cloudSession by remember { mutableStateOf(supabase?.loadSession() ?: SupabaseSession()) }
     var syncRevision by remember { mutableIntStateOf(0) }
     var cloudBusy by remember { mutableStateOf(false) }
@@ -191,6 +177,21 @@ fun TaktApp(
         } finally {
             inboxSyncRunning = false
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                state = repo.loadState()
+                if (supabase != null && supabase.loadSession().isSignedIn) {
+                    scope.launch {
+                        syncInboxFromSupabase(notifyOnSuccess = true)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(authVersion) {
