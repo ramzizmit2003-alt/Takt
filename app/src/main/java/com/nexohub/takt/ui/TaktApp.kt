@@ -193,6 +193,49 @@ fun TaktApp(
                 }
             }
         } finally {
+            // Also check if takt_backups has a newer remote update (e.g. Ember writing directly to takt_backups)
+            runCatching {
+                val remoteCheck = supabase.fetchBackupUpdatedAt()
+                if (remoteCheck is CloudResult.Ok) {
+                    val remoteUpdatedAt = remoteCheck.value
+                    val lastSeen = supabase.getLastRemoteUpdatedAt()
+                    if (!remoteUpdatedAt.isNullOrBlank() && remoteUpdatedAt != lastSeen) {
+                        when (val dl = supabase.downloadBackup()) {
+                            is CloudResult.Ok -> {
+                                val pair = dl.value
+                                if (pair != null) {
+                                    val latestLocal = repo.loadState()
+                                    val mergedRes = repo.importJsonMerged(latestLocal, pair.first)
+                                    if (mergedRes != null) {
+                                        val changed = mergedRes.addedTasks > 0 || mergedRes.addedHabits > 0
+                                        state = mergedRes.state
+                                        repo.saveState(mergedRes.state)
+                                        if (changed) {
+                                            TaskReminderScheduler.rescheduleAll(ctx)
+                                            onStateSaved()
+                                            cloudSession = supabase.loadSession()
+                                            if (notifyOnSuccess) {
+                                                val msg = if (mergedRes.state.settings.language == "ar") {
+                                                    "تم استيراد ${mergedRes.addedTasks} مهمة جديدة من السحابة"
+                                                } else {
+                                                    "Synced +${mergedRes.addedTasks} task(s) from cloud"
+                                                }
+                                                cloudStatusIsError = false
+                                                cloudStatusMsg = msg
+                                                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            is CloudResult.Err -> {
+                                cloudStatusIsError = true
+                                cloudStatusMsg = dl.message
+                            }
+                        }
+                    }
+                }
+            }
             inboxSyncRunning = false
         }
     }

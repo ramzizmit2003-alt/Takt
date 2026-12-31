@@ -59,6 +59,7 @@ class SupabaseAuthAndSync(private val context: Context) {
         private const val KEY_EMAIL = "email"
         private const val KEY_NAME = "display_name"
         private const val KEY_LAST_SYNC = "last_sync_at_ms"
+        private const val KEY_LAST_REMOTE_UPDATED_AT = "last_remote_updated_at"
         private const val KEY_AUTO_SYNC = "auto_sync"
     }
 
@@ -140,10 +141,11 @@ class SupabaseAuthAndSync(private val context: Context) {
 
         runCatching {
             val dataObj = JSONObject(jsonPayload)
+            val uploadedIso = nowIsoUtc()
             val body = JSONObject().apply {
                 put("user_id", userId)
                 put("data", dataObj)
-                put("updated_at", nowIsoUtc())
+                put("updated_at", uploadedIso)
             }
             val url = URL("$SUPABASE_URL/rest/v1/$TABLE?on_conflict=user_id")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -160,7 +162,10 @@ class SupabaseAuthAndSync(private val context: Context) {
             val code = conn.responseCode
             if (code in 200..299) {
                 val ts = System.currentTimeMillis()
-                prefs.edit().putLong(KEY_LAST_SYNC, ts).apply()
+                prefs.edit()
+                    .putLong(KEY_LAST_SYNC, ts)
+                    .putString(KEY_LAST_REMOTE_UPDATED_AT, uploadedIso)
+                    .apply()
                 conn.disconnect()
                 CloudResult.Ok(ts)
             } else {
@@ -169,6 +174,44 @@ class SupabaseAuthAndSync(private val context: Context) {
                 CloudResult.Err("HTTP $code: ${errBody.take(180)}")
             }
         }.getOrElse { e -> CloudResult.Err(e.message ?: "Upload failed") }
+    }
+
+
+    fun getLastRemoteUpdatedAt(): String =
+        prefs.getString(KEY_LAST_REMOTE_UPDATED_AT, "").orEmpty()
+
+    suspend fun fetchBackupUpdatedAt(): CloudResult<String?> = withContext(Dispatchers.IO) {
+        val tokenRes = ensureValidAccessToken()
+        val accessToken = when (tokenRes) {
+            is CloudResult.Ok -> tokenRes.value
+            is CloudResult.Err -> return@withContext CloudResult.Err(tokenRes.message)
+        }
+        val userId = prefs.getString(KEY_USER_ID, "").orEmpty()
+        if (userId.isBlank()) return@withContext CloudResult.Err("Not signed in")
+
+        runCatching {
+            val encodedId = URLEncoder.encode(userId, "UTF-8")
+            val url = URL("$SUPABASE_URL/rest/v1/$TABLE?user_id=eq.$encodedId&select=updated_at&limit=1")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = runCatching { stream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                return@runCatching CloudResult.Err("HTTP $code: ${text.take(180)}")
+            }
+            val arr = JSONArray(text)
+            if (arr.length() == 0) return@runCatching CloudResult.Ok(null)
+            val updatedAt = arr.getJSONObject(0).optString("updated_at", "").trim()
+            CloudResult.Ok(updatedAt.ifBlank { null })
+        }.getOrElse { e -> CloudResult.Err(e.message ?: "Check failed") }
     }
 
     suspend fun downloadBackup(): CloudResult<Pair<String, String>?> = withContext(Dispatchers.IO) {
@@ -206,7 +249,9 @@ class SupabaseAuthAndSync(private val context: Context) {
             val row = arr.getJSONObject(0)
             val dataObj = row.optJSONObject("data") ?: return@runCatching CloudResult.Ok(null)
             val updatedAt = row.optString("updated_at", "")
-            prefs.edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis()).apply()
+            val ed = prefs.edit().putLong(KEY_LAST_SYNC, System.currentTimeMillis())
+            if (updatedAt.isNotBlank()) ed.putString(KEY_LAST_REMOTE_UPDATED_AT, updatedAt)
+            ed.apply()
             CloudResult.Ok(dataObj.toString() to updatedAt)
         }.getOrElse { e -> CloudResult.Err(e.message ?: "Download failed") }
     }
