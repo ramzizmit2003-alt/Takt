@@ -96,7 +96,12 @@ fun TaktApp(
     var inboxSyncRunning by remember { mutableStateOf(false) }
 
     suspend fun syncInboxFromSupabase(notifyOnSuccess: Boolean = false): Int {
-        if (supabase == null || !cloudSession.isSignedIn || inboxSyncRunning) return 0
+        if (supabase == null || inboxSyncRunning) return 0
+        val freshSession = supabase.loadSession()
+        if (!freshSession.isSignedIn) return 0
+        if (cloudSession != freshSession) {
+            cloudSession = freshSession
+        }
         inboxSyncRunning = true
         return try {
             when (val res = supabase.fetchPendingInboxTasks()) {
@@ -104,7 +109,7 @@ fun TaktApp(
                     val items = res.value
                     if (items.isEmpty()) return 0
 
-                    val current = latestState
+                    val current = repo.loadState()
                     val existingIds = current.tasks.map { it.id }.toMutableSet()
                     val newTasks = mutableListOf<TaskItem>()
                     val ackIds = mutableListOf<String>()
@@ -153,16 +158,18 @@ fun TaktApp(
                         repo.saveState(updated)
                         TaskReminderScheduler.rescheduleAll(ctx)
                         onStateSaved()
-                        if (cloudSession.autoSync) {
+                        if (freshSession.autoSync) {
                             syncRevision++
                         }
                         if (notifyOnSuccess) {
-                            cloudStatusIsError = false
-                            cloudStatusMsg = if (updated.settings.language == "ar") {
+                            val msg = if (updated.settings.language == "ar") {
                                 "تم استيراد ${newTasks.size} مهمة جديدة من Ember"
                             } else {
                                 "Imported ${newTasks.size} new task(s) from Ember"
                             }
+                            cloudStatusIsError = false
+                            cloudStatusMsg = msg
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
 
@@ -172,7 +179,11 @@ fun TaktApp(
                     }
                     newTasks.size
                 }
-                is CloudResult.Err -> 0
+                is CloudResult.Err -> {
+                    cloudStatusIsError = true
+                    cloudStatusMsg = res.message
+                    0
+                }
             }
         } finally {
             inboxSyncRunning = false
@@ -261,6 +272,11 @@ fun TaktApp(
         }
     }
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
+    LaunchedEffect(currentTab) {
+        if (currentTab == AppTab.TASKS || currentTab == AppTab.MATRIX) {
+            syncInboxFromSupabase(notifyOnSuccess = true)
+        }
+    }
     var showMoreSheet by remember { mutableStateOf(false) }
     var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
     val notifPermLauncher = rememberLauncherForActivityResult(
