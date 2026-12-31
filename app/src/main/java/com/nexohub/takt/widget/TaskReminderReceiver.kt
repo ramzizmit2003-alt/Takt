@@ -123,9 +123,7 @@ class TaskReminderReceiver : BroadcastReceiver() {
             ACTION_COMPLETE -> {
                 val state = repo.loadState()
                 val updated = state.copy(
-                    tasks = state.tasks.map {
-                        if (it.id == taskId) TaktDates.toggleTaskCompletion(it, TaktDates.todayIso(), forceDone = true) else it
-                    }
+                    tasks = TaktDates.completeTaskListDetached(state.tasks, taskId, TaktDates.todayIso(), forceDone = true)
                 )
                 repo.saveState(updated)
                 nm.cancel(taskId.hashCode())
@@ -357,6 +355,7 @@ object TaskReminderScheduler {
                 prev.repeatRule != t.repeatRule ||
                 prev.completed != t.completed ||
                 prev.completedDates != t.completedDates ||
+                prev.excludedDates != t.excludedDates ||
                 prev.wontDo != t.wontDo ||
                 prev.title != t.title
             if (changed) {

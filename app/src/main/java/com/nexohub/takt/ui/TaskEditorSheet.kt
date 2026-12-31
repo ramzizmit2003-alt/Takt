@@ -181,6 +181,7 @@ fun TaskEditorSheet(
     onStartFocus: (TaskItem) -> Unit,
     onMoveTo: (TaskItem) -> Unit,
     parentTaskTitle: String? = null,
+    onDetachComplete: ((TaskItem, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -509,7 +510,13 @@ fun TaskEditorSheet(
                         .background(if (isHeaderDone) TaktPurple else Color.Transparent)
                         .border(2.dp, if (isHeaderDone) TaktPurple else pColor, RoundedCornerShape(6.dp))
                         .clickable {
-                            updateTask(TaktDates.toggleTaskCompletion(task, todayIsoHeader, forceDone = !isHeaderDone))
+                            if (!isHeaderDone && task.repeatRule != RepeatRule.NONE && onDetachComplete != null) {
+                                didFinishAction = true
+                                onDetachComplete(task, todayIsoHeader)
+                                onDismiss()
+                            } else {
+                                updateTask(TaktDates.toggleTaskCompletion(task, todayIsoHeader, forceDone = !isHeaderDone))
+                            }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -1016,13 +1023,18 @@ fun TaskEditorSheet(
                                             !checked -> task.completedDates - todayIsoSub
                                             else -> task.completedDates
                                         }
-                                        updateTask(
-                                            task.copy(
-                                                completed = false,
-                                                subtaskDoneDates = curMap,
-                                                completedDates = nextParentDates
-                                            )
+                                        val updatedSubTask = task.copy(
+                                            completed = false,
+                                            subtaskDoneDates = curMap,
+                                            completedDates = nextParentDates
                                         )
+                                        if (allDoneToday && onDetachComplete != null) {
+                                            didFinishAction = true
+                                            onDetachComplete(updatedSubTask, todayIsoSub)
+                                            onDismiss()
+                                        } else {
+                                            updateTask(updatedSubTask)
+                                        }
                                     } else {
                                         val next = task.subtasks.map {
                                             if (it.id == st.id) it.copy(completed = checked) else it

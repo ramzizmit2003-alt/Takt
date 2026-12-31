@@ -132,6 +132,7 @@ fun WeekCalendarScreen(
     onCreateTaskAt: (String, Int) -> Unit,
     onCreateTaskWithRange: ((String, Int, Int) -> Unit)? = null,
     onUpdateTask: (TaskItem) -> Unit,
+    onToggleTaskDetached: ((TaskItem, String) -> Unit)? = null,
     onDeleteTask: (TaskItem) -> Unit,
     onDuplicateTask: (TaskItem) -> Unit,
     onEditTask: (TaskItem) -> Unit,
@@ -760,7 +761,7 @@ fun WeekCalendarScreen(
                                                         task = t,
                                                         isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
                                                         is24h = is24h,
-                                                        onToggleDone = { onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
+                                                        onToggleDone = { if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso) else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
                                                         onClick = { onEditTask(t) },
                                                         onLongClick = { handleDeleteRequest(t) }
                                                     )
@@ -810,7 +811,7 @@ fun WeekCalendarScreen(
                                                             task = t,
                                                             isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
                                                             is24h = is24h,
-                                                            onToggleDone = { onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
+                                                            onToggleDone = { if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso) else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
                                                             onClick = { onEditTask(t) },
                                                             onLongClick = { handleDeleteRequest(t) }
                                                         )
@@ -1563,15 +1564,10 @@ fun WeekCalendarScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .noRippleClickable {
                                                         val occIso = selOccIso
-                                                        if (selTask.repeatRule == RepeatRule.NONE) {
-                                                            onUpdateTask(selTask.copy(completed = !selTask.completed))
+                                                        if (onToggleTaskDetached != null) {
+                                                            onToggleTaskDetached(selTask, occIso)
                                                         } else {
-                                                            val nextDates = if (selIsDone) {
-                                                                selTask.completedDates - occIso
-                                                            } else {
-                                                                (selTask.completedDates + occIso).distinct()
-                                                            }
-                                                            onUpdateTask(selTask.copy(completedDates = nextDates))
+                                                            onUpdateTask(TaktDates.toggleTaskCompletion(selTask, occIso))
                                                         }
                                                         selectedTaskId = null
                                                         selectedTaskDateIso = null

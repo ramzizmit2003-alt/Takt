@@ -686,6 +686,86 @@ object TaktDates {
         }
     }
 
+    /**
+     * Completes or toggles [targetId] on [dateIso].
+     * For recurring tasks, marking [dateIso] DONE detaches it into a standalone completed task
+     * (`repeatRule = NONE`, fresh UUID, `dueDateIso = dateIso`) and adds [dateIso] to `excludedDates`
+     * on the recurring series so future occurrences stay completely separate and unchecked.
+     */
+    fun completeTaskListDetached(
+        tasks: List<TaskItem>,
+        targetId: String,
+        dateIso: String,
+        forceDone: Boolean? = null
+    ): List<TaskItem> {
+        val out = mutableListOf<TaskItem>()
+        for (t in tasks) {
+            if (t.id != targetId) {
+                out.add(t)
+                continue
+            }
+            if (t.repeatRule == RepeatRule.NONE) {
+                val nextDone = forceDone ?: !t.completed
+                out.add(t.copy(completed = nextDone))
+            } else {
+                val alreadyDone = dateIso in t.completedDates
+                val nextDone = forceDone ?: !alreadyDone
+                if (nextDone) {
+                    val anySubDoneToday = t.subtasks.any { sub ->
+                        dateIso in (t.subtaskDoneDates[sub.id] ?: emptyList())
+                    }
+                    val detached = t.copy(
+                        id = UUID.randomUUID().toString(),
+                        completed = true,
+                        dueDateIso = dateIso,
+                        endDateIso = if (t.endDateIso.isNotBlank()) dateIso else "",
+                        repeatRule = RepeatRule.NONE,
+                        repeatInterval = 1,
+                        repeatDays = emptyList(),
+                        repeatMonthDays = emptyList(),
+                        repeatEndIso = "",
+                        repeatEndCount = 0,
+                        excludedDates = emptyList(),
+                        completedDates = emptyList(),
+                        subtasks = t.subtasks.map { sub ->
+                            val wasDoneToday = dateIso in (t.subtaskDoneDates[sub.id] ?: emptyList())
+                            sub.copy(
+                                id = UUID.randomUUID().toString(),
+                                completed = if (anySubDoneToday) wasDoneToday else true
+                            )
+                        },
+                        subtaskDoneDates = emptyMap(),
+                        parentTaskId = null
+                    )
+                    val cleanedSubDates = t.subtaskDoneDates
+                        .mapValues { (_, ds) -> ds - dateIso }
+                        .filterValues { it.isNotEmpty() }
+                    val updatedSeries = t.copy(
+                        completed = false,
+                        completedDates = t.completedDates - dateIso,
+                        excludedDates = (t.excludedDates + dateIso).distinct(),
+                        subtasks = t.subtasks.map { it.copy(completed = false) },
+                        subtaskDoneDates = cleanedSubDates
+                    )
+                    out.add(detached)
+                    out.add(updatedSeries)
+                } else {
+                    val cleanedSubDates = t.subtaskDoneDates
+                        .mapValues { (_, ds) -> ds - dateIso }
+                        .filterValues { it.isNotEmpty() }
+                    out.add(
+                        t.copy(
+                            completed = false,
+                            completedDates = t.completedDates - dateIso,
+                            subtaskDoneDates = cleanedSubDates
+                        )
+                    )
+                }
+            }
+        }
+        return out
+    }
+
     fun computeStreakForHabit(habit: HabitItem): Int {
         if (habit.completedDates.isEmpty()) return 0
         val doneSet = habit.completedDates.toSet()
