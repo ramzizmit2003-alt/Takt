@@ -148,9 +148,7 @@ fun WeekCalendarScreen(
     val todayIso = TaktDates.todayIso()
 
     val gs = remember { CalendarGridState(todayIso) }
-    var weekOffset by gs.weekOffset
     var monthOffset by remember { mutableIntStateOf(0) }
-    var selectedDayIso by gs.selectedDayIso
     var viewMode by remember { mutableStateOf("WEEK") } // LIST, MONTH, DAY, 3DAY, WEEK
     var showViewStrip by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -162,26 +160,11 @@ fun WeekCalendarScreen(
     var completedListExpanded by remember { mutableStateOf(true) }
 
     // Non-blocking selected task (shows floating Done | Duplicate | Delete pill + resize handles)
-    var selectedTaskId by gs.selectedTaskId
-    var selectedTaskDateIso by gs.selectedTaskDateIso
-
     // Live drag / resize state for existing tasks
-    var activeEditTaskId by gs.activeEditTaskId
-    var activeEditOriginIso by gs.activeEditOriginIso
-    var activeEditHostCol by gs.activeEditHostCol
-    var editDraftDateIso by gs.editDraftDateIso
-    var editDraftStartMin by gs.editDraftStartMin
-    var editDraftDurationMin by gs.editDraftDurationMin
     var pendingRecurringEdit by remember { mutableStateOf<PendingTimeEdit?>(null) }
 
     // Long-press & drag on empty grid slot state
-    var dragCreateDayIso by gs.dragCreateDayIso
-    var dragCreateStartMin by gs.dragCreateStartMin
-    var dragCreateEndMin by gs.dragCreateEndMin
-
     // Compact Quick-Add bottom bar after dragging empty slot
-    var quickAddDraft by gs.quickAddDraft
-
     // Drag-and-drop directly from Arrange Tasks drawer
     var arrangeDraggingTask by remember { mutableStateOf<TaskItem?>(null) }
     var arrangeDragRootPos by remember { mutableStateOf(Offset.Zero) }
@@ -191,8 +174,6 @@ fun WeekCalendarScreen(
     var reopenArrangeAfterDrop by remember { mutableStateOf(false) }
 
     // Grid & Cancel FAB geometry in root coords for Arrange drag-and-drop
-    var gridRootPos by gs.gridRootPos
-    var gridRootSize by gs.gridRootSize
     var cancelFabRootPos by remember { mutableStateOf(Offset.Zero) }
     var cancelFabRootSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -200,22 +181,18 @@ fun WeekCalendarScreen(
     var arrangeScheduleTask by remember { mutableStateOf<TaskItem?>(null) }
     var recurringDeleteTask by remember { mutableStateOf<TaskItem?>(null) }
     var undoDeletedTask by remember { mutableStateOf<TaskItem?>(null) }
-
-    var hourHeightDp by gs.hourHeightDp
-    var collapseEarlyMorning by gs.collapseEarlyMorning
-    var collapseLateNight by gs.collapseLateNight
-    val hourHeight = hourHeightDp.dp
+    val hourHeight = gs.hourHeightDp.value.dp
     val hourHeightPx = with(density) { hourHeight.toPx() }.coerceAtLeast(1f)
     val pxPerMin = (hourHeightPx / 60f).coerceAtLeast(0.01f)
     val quietBandDp = 34f
-    val hourSpanFloats = remember(hourHeightDp, collapseEarlyMorning, collapseLateNight) {
+    val hourSpanFloats = remember(gs.hourHeightDp.value, gs.collapseEarlyMorning.value, gs.collapseLateNight.value) {
         FloatArray(24) { h ->
             when {
-                collapseEarlyMorning && h == 0 -> quietBandDp
-                collapseEarlyMorning && h in 1..5 -> 0f
-                collapseLateNight && h == 21 -> quietBandDp
-                collapseLateNight && h in 22..23 -> 0f
-                else -> hourHeightDp
+                gs.collapseEarlyMorning.value && h == 0 -> quietBandDp
+                gs.collapseEarlyMorning.value && h in 1..5 -> 0f
+                gs.collapseLateNight.value && h == 21 -> quietBandDp
+                gs.collapseLateNight.value && h in 22..23 -> 0f
+                else -> gs.hourHeightDp.value
             }
         }
     }
@@ -228,8 +205,8 @@ fun WeekCalendarScreen(
     val minuteToYFloat: (Int) -> Float = { min ->
         val m = min.coerceIn(0, 1440)
         when {
-            collapseEarlyMorning && m < 360 -> hourTopFloats[0] + (m / 360f) * quietBandDp
-            collapseLateNight && m >= 1260 -> hourTopFloats[21] + ((m - 1260) / 180f) * quietBandDp
+            gs.collapseEarlyMorning.value && m < 360 -> hourTopFloats[0] + (m / 360f) * quietBandDp
+            gs.collapseLateNight.value && m >= 1260 -> hourTopFloats[21] + ((m - 1260) / 180f) * quietBandDp
             else -> {
                 val h = (m / 60).coerceIn(0, 23)
                 val frac = (m % 60) / 60f
@@ -253,9 +230,9 @@ fun WeekCalendarScreen(
     val yPxToMinute: (Float) -> Int = { yPx ->
         val yDp = with(density) { yPx.toDp().value }.coerceIn(0f, hourTopFloats[24])
         when {
-            collapseEarlyMorning && yDp < hourTopFloats[6] ->
+            gs.collapseEarlyMorning.value && yDp < hourTopFloats[6] ->
                 ((yDp / quietBandDp) * 360f).roundToInt().coerceIn(0, 359)
-            collapseLateNight && yDp >= hourTopFloats[21] ->
+            gs.collapseLateNight.value && yDp >= hourTopFloats[21] ->
                 (1260f + ((yDp - hourTopFloats[21]) / quietBandDp) * 180f).roundToInt().coerceIn(1260, 1440)
             else -> {
                 var found = 1440
@@ -274,14 +251,14 @@ fun WeekCalendarScreen(
     val timeAxisWidth = 52.dp
     val timeAxisWidthPx = with(density) { timeAxisWidth.toPx() }
 
-    val weekDays = remember(weekOffset, settings.startDayOfWeek) {
-        runCatching { TaktDates.weekDaysIso(weekOffset, settings.startDayOfWeek) }.getOrElse { listOf(todayIso) }
+    val weekDays = remember(gs.weekOffset.value, settings.startDayOfWeek) {
+        runCatching { TaktDates.weekDaysIso(gs.weekOffset.value, settings.startDayOfWeek) }.getOrElse { listOf(todayIso) }
     }
-    val visibleDays = remember(viewMode, weekDays, selectedDayIso) {
+    val visibleDays = remember(viewMode, weekDays, gs.selectedDayIso.value) {
         when (viewMode) {
-            "DAY" -> listOf(selectedDayIso)
+            "DAY" -> listOf(gs.selectedDayIso.value)
             "3DAY" -> {
-                val base = TaktDates.fromIso(selectedDayIso) ?: TaktDates.todayCalendar()
+                val base = TaktDates.fromIso(gs.selectedDayIso.value) ?: TaktDates.todayCalendar()
                 (0..2).map { off ->
                     val c = base.clone() as Calendar
                     c.add(Calendar.DAY_OF_MONTH, off)
@@ -291,28 +268,28 @@ fun WeekCalendarScreen(
             else -> weekDays
         }
     }
-    val weekNum = remember(weekOffset, settings.startDayOfWeek) {
-        runCatching { TaktDates.weekNumber(weekOffset, settings.startDayOfWeek) }.getOrDefault(1)
+    val weekNum = remember(gs.weekOffset.value, settings.startDayOfWeek) {
+        runCatching { TaktDates.weekNumber(gs.weekOffset.value, settings.startDayOfWeek) }.getOrDefault(1)
     }
-    val headerLabel = remember(weekOffset, monthOffset, viewMode, selectedDayIso, settings.startDayOfWeek, isAr) {
+    val headerLabel = remember(gs.weekOffset.value, monthOffset, viewMode, gs.selectedDayIso.value, settings.startDayOfWeek, isAr) {
         if (viewMode == "LIST") {
-            runCatching { dynamicListHeaderLabel(selectedDayIso, todayIso, isAr) }.getOrDefault("Dec, Today")
+            runCatching { dynamicListHeaderLabel(gs.selectedDayIso.value, todayIso, isAr) }.getOrDefault("Dec, Today")
         } else {
-            smartMonthYearLabel(weekOffset, monthOffset, viewMode, settings.startDayOfWeek)
+            smartMonthYearLabel(gs.weekOffset.value, monthOffset, viewMode, settings.startDayOfWeek)
         }
     }
     val isAwayFromToday = when (viewMode) {
         "MONTH" -> monthOffset != 0
-        "LIST" -> selectedDayIso != todayIso || weekOffset != 0
-        else -> weekOffset != 0
+        "LIST" -> gs.selectedDayIso.value != todayIso || gs.weekOffset.value != 0
+        else -> gs.weekOffset.value != 0
     }
 
     val allLists = remember(lists, tasks) {
         (listOf("Inbox") + lists + tasks.map { it.listName }).distinct()
     }
-    val filteredTasks = remember(tasks, showCompletedInCal, selectedListFilters, selectedDayIso, todayIso) {
+    val filteredTasks = remember(tasks, showCompletedInCal, selectedListFilters, gs.selectedDayIso.value, todayIso) {
         tasks.filter { t ->
-            (showCompletedInCal || (!calIsTaskDoneOn(t, selectedDayIso, todayIso) && !t.wontDo)) &&
+            (showCompletedInCal || (!calIsTaskDoneOn(t, gs.selectedDayIso.value, todayIso) && !t.wontDo)) &&
                 (selectedListFilters.isEmpty() || t.listName in selectedListFilters)
         }
     }
@@ -326,18 +303,18 @@ fun WeekCalendarScreen(
 
     // Active highlight times on the left time axis
     val axisHighlightTimes: List<Int> = remember(
-        activeEditTaskId, editDraftStartMin, editDraftDurationMin,
-        dragCreateDayIso, dragCreateStartMin, dragCreateEndMin,
+        gs.activeEditTaskId.value, gs.editDraftStartMin.value, gs.editDraftDurationMin.value,
+        gs.dragCreateDayIso.value, gs.dragCreateStartMin.value, gs.dragCreateEndMin.value,
         arrangeDraggingTask, arrangeDragPreviewMin
     ) {
         when {
-            activeEditTaskId != null -> listOf(
-                editDraftStartMin.coerceIn(0, 1439),
-                (editDraftStartMin + editDraftDurationMin).coerceIn(0, 1439)
+            gs.activeEditTaskId.value != null -> listOf(
+                gs.editDraftStartMin.value.coerceIn(0, 1439),
+                (gs.editDraftStartMin.value + gs.editDraftDurationMin.value).coerceIn(0, 1439)
             )
-            dragCreateDayIso != null -> listOf(
-                dragCreateStartMin.coerceIn(0, 1439),
-                dragCreateEndMin.coerceIn(0, 1439)
+            gs.dragCreateDayIso.value != null -> listOf(
+                gs.dragCreateStartMin.value.coerceIn(0, 1439),
+                gs.dragCreateEndMin.value.coerceIn(0, 1439)
             )
             arrangeDraggingTask != null -> listOf(
                 arrangeDragPreviewMin.coerceIn(0, 1439)
@@ -348,14 +325,14 @@ fun WeekCalendarScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            activeEditTaskId = null
-            dragCreateDayIso = null
+            gs.activeEditTaskId.value = null
+            gs.dragCreateDayIso.value = null
             arrangeDraggingTask = null
         }
     }
 
     val handleDeleteRequest: (TaskItem) -> Unit = { t ->
-        selectedTaskId = null
+        gs.selectedTaskId.value = null
         if (t.repeatRule != RepeatRule.NONE) {
             recurringDeleteTask = t
         } else {
@@ -368,17 +345,17 @@ fun WeekCalendarScreen(
         val safeStart = startMin.coerceIn(0, 1425)
         val safeDur = durMin.coerceIn(15, 1440)
         if (t.repeatRule != RepeatRule.NONE && (dateIso != t.dueDateIso || safeStart != t.startMinutes || safeDur != t.durationMinutes)) {
-            pendingRecurringEdit = PendingTimeEdit(t, selectedTaskDateIso ?: activeEditOriginIso ?: t.dueDateIso, dateIso, safeStart, safeDur)
+            pendingRecurringEdit = PendingTimeEdit(t, gs.selectedTaskDateIso.value ?: gs.activeEditOriginIso.value ?: t.dueDateIso, dateIso, safeStart, safeDur)
         } else {
             onUpdateTask(t.copy(dueDateIso = dateIso, isAllDay = false, startMinutes = safeStart, durationMinutes = safeDur))
         }
     }
 
     val jumpToToday: () -> Unit = {
-        weekOffset = 0
+        gs.weekOffset.value = 0
         monthOffset = 0
-        selectedDayIso = todayIso
-        selectedTaskId = null
+        gs.selectedDayIso.value = todayIso
+        gs.selectedTaskId.value = null
     }
 
     val swipeModifier = Modifier.pointerInput(viewMode) {
@@ -386,19 +363,19 @@ fun WeekCalendarScreen(
         detectHorizontalDragGestures(
             onDragStart = { accumulated = 0f },
             onHorizontalDrag = { _, dragAmount ->
-                if (activeEditTaskId == null && dragCreateDayIso == null && arrangeDraggingTask == null) {
+                if (gs.activeEditTaskId.value == null && gs.dragCreateDayIso.value == null && arrangeDraggingTask == null) {
                     accumulated += dragAmount
                 }
             },
             onDragEnd = {
-                if (activeEditTaskId == null && dragCreateDayIso == null && arrangeDraggingTask == null) {
+                if (gs.activeEditTaskId.value == null && gs.dragCreateDayIso.value == null && arrangeDraggingTask == null) {
                     val threshold = 70f
                     if (accumulated < -threshold) {
-                        if (viewMode == "MONTH") monthOffset++ else weekOffset++
-                        selectedTaskId = null
+                        if (viewMode == "MONTH") monthOffset++ else gs.weekOffset.value++
+                        gs.selectedTaskId.value = null
                     } else if (accumulated > threshold) {
-                        if (viewMode == "MONTH") monthOffset-- else weekOffset--
-                        selectedTaskId = null
+                        if (viewMode == "MONTH") monthOffset-- else gs.weekOffset.value--
+                        gs.selectedTaskId.value = null
                     }
                 }
                 accumulated = 0f
@@ -417,13 +394,13 @@ fun WeekCalendarScreen(
             rootPos.y <= cancelFabRootPos.y + cancelFabRootSize.height + 24f
         arrangeDragOverCancel = inCancel
 
-        if (!inCancel && gridRootSize.width > 0 && visibleDays.isNotEmpty()) {
-            val relX = (rootPos.x - gridRootPos.x - timeAxisWidthPx).coerceAtLeast(0f)
-            val colsWidth = (gridRootSize.width - timeAxisWidthPx).coerceAtLeast(1f)
+        if (!inCancel && gs.gridRootSize.value.width > 0 && visibleDays.isNotEmpty()) {
+            val relX = (rootPos.x - gs.gridRootPos.value.x - timeAxisWidthPx).coerceAtLeast(0f)
+            val colsWidth = (gs.gridRootSize.value.width - timeAxisWidthPx).coerceAtLeast(1f)
             val colW = colsWidth / visibleDays.size.toFloat()
             val colIdx = (relX / colW).toInt().coerceIn(0, visibleDays.lastIndex)
             arrangeDragPreviewIso = visibleDays[colIdx]
-            val relY = (rootPos.y - gridRootPos.y).coerceAtLeast(0f)
+            val relY = (rootPos.y - gs.gridRootPos.value.y).coerceAtLeast(0f)
             val rawMin = (yPxToMinute(relY) / 15f).roundToInt() * 15
             arrangeDragPreviewMin = rawMin.coerceIn(0, 1410)
         }
@@ -472,7 +449,7 @@ fun WeekCalendarScreen(
                 onSelectViewMode = { key ->
                     viewMode = key
                     showViewStrip = false
-                    selectedTaskId = null
+                    gs.selectedTaskId.value = null
                 }
             )
 
@@ -482,80 +459,27 @@ fun WeekCalendarScreen(
                     monthOffset = monthOffset,
                     todayIso = todayIso,
                     filteredTasks = filteredTasks,
-                    onDayClick = { iso -> selectedDayIso = iso; quickAddDraft = QuickAddDraft(iso, 9 * 60, 60) },
+                    onDayClick = { iso -> gs.selectedDayIso.value = iso; gs.quickAddDraft.value = QuickAddDraft(iso, 9 * 60, 60) },
                     onEditTask = onEditTask
                 )
             } else {
                 // --- PINNED WEEK STRIP (Shared across LIST, DAY, 3DAY, WEEK!) ---
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(swipeModifier)
-                            .padding(end = 4.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier.width(timeAxisWidth),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "W$weekNum",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val headerDays = if (viewMode == "LIST") weekDays else visibleDays
-                        headerDays.forEach { iso ->
-                            val isToday = iso == todayIso
-                            val isSel = iso == selectedDayIso
-                            val dayInteraction = remember(iso) { MutableInteractionSource() }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable(
-                                        interactionSource = dayInteraction,
-                                        indication = null
-                                    ) { selectedDayIso = iso; selectedTaskId = null },
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    TaktDates.shortDayName(iso),
-                                    fontSize = 11.sp,
-                                    color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isToday && isSel -> TaktPurple
-                                                isToday -> TaktPurple.copy(alpha = 0.85f)
-                                                isSel -> TaktPurple.copy(alpha = 0.28f)
-                                                else -> Color.Transparent
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        TaktDates.dayNumber(iso).toString(),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isToday || isSel) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isToday) Color.White else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    CalendarWeekDayStrip(
+                        modifier = Modifier.fillMaxWidth().then(swipeModifier).padding(end = 4.dp, bottom = 6.dp),
+                        timeAxisWidth = timeAxisWidth,
+                        weekNum = weekNum,
+                        headerDays = if (viewMode == "LIST") weekDays else visibleDays,
+                        todayIso = todayIso,
+                        gs.selectedDayIso.value = gs.selectedDayIso.value,
+                        onSelectDay = { iso -> gs.selectedDayIso.value = iso; gs.selectedTaskId.value = null }
+                    )
 
                     if (viewMode == "LIST") {
                         CalendarListView(
                             modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier),
                             tasks = tasks,
-                            selectedDayIso = selectedDayIso,
+                            gs.selectedDayIso.value = gs.selectedDayIso.value,
                             todayIso = todayIso,
                             isAr = isAr,
                             is24h = is24h,
@@ -564,8 +488,8 @@ fun WeekCalendarScreen(
                             completedListExpanded = completedListExpanded,
                             onToggleCompletedExpanded = { completedListExpanded = !completedListExpanded },
                             onToggleDone = { t ->
-                                if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso)
-                                else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso))
+                                if (onToggleTaskDetached != null) onToggleTaskDetached(t, gs.selectedDayIso.value)
+                                else onUpdateTask(TaktDates.toggleTaskCompletion(t, gs.selectedDayIso.value))
                             },
                             onEditTask = onEditTask,
                             onLongClickTask = handleDeleteRequest
@@ -646,7 +570,7 @@ fun WeekCalendarScreen(
         FloatingActionButton(
             onClick = {
                 if (arrangeDraggingTask == null) {
-                    quickAddDraft = QuickAddDraft(selectedDayIso, 9 * 60, 60)
+                    gs.quickAddDraft.value = QuickAddDraft(gs.selectedDayIso.value, 9 * 60, 60)
                 }
             },
             shape = CircleShape,
@@ -694,26 +618,26 @@ fun WeekCalendarScreen(
         }
 
         // --- Compact Bottom Quick-Add Bar (TickTick-style, auto-focus, imePadding, List & Priority) ---
-        quickAddDraft?.let { draft ->
+        gs.quickAddDraft.value?.let { draft ->
             CalendarQuickAddOverlay(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 draft = draft,
                 isAr = isAr,
                 is24h = is24h,
                 allLists = allLists,
-                onDismiss = { quickAddDraft = null },
+                onDismiss = { gs.quickAddDraft.value = null },
                 onSave = { task ->
                     onUpdateTask(task)
-                    quickAddDraft = null
+                    gs.quickAddDraft.value = null
                 },
                 onOpenFullEditor = { task ->
-                    quickAddDraft = null
+                    gs.quickAddDraft.value = null
                     onEditTask(task)
                 },
                 onOpenFullEditorRange = { dateIso, startMin, durMin ->
                     if (onCreateTaskWithRange != null) onCreateTaskWithRange(dateIso, startMin, durMin)
                     else onCreateTaskAt(dateIso, startMin)
-                    quickAddDraft = null
+                    gs.quickAddDraft.value = null
                 }
             )
         }
@@ -780,18 +704,18 @@ fun WeekCalendarScreen(
             pendingRecurringEdit = null
         },
         recurringDeleteTask = recurringDeleteTask,
-        selectedTaskDateIso = selectedTaskDateIso,
+        gs.selectedTaskDateIso.value = gs.selectedTaskDateIso.value,
         onDismissRecurringDelete = { recurringDeleteTask = null },
         onDeleteThisOnly = { t, occIso ->
             onUpdateTask(t.copy(excludedDates = (t.excludedDates + occIso).distinct()))
-            selectedTaskId = null
-            selectedTaskDateIso = null
+            gs.selectedTaskId.value = null
+            gs.selectedTaskDateIso.value = null
             recurringDeleteTask = null
         },
         onDeleteAll = { t ->
             onDeleteTask(t)
-            selectedTaskId = null
-            selectedTaskDateIso = null
+            gs.selectedTaskId.value = null
+            gs.selectedTaskDateIso.value = null
             recurringDeleteTask = null
         },
         showFilterListsDialog = showFilterListsDialog,
@@ -801,7 +725,7 @@ fun WeekCalendarScreen(
         onApplyListFilters = { selectedListFilters = it; showFilterListsDialog = false },
         onDismissFilterLists = { showFilterListsDialog = false },
         arrangeScheduleTask = arrangeScheduleTask,
-        selectedDayIso = selectedDayIso,
+        gs.selectedDayIso.value = gs.selectedDayIso.value,
         weekDays = weekDays,
         is24h = is24h,
         onDismissArrangeSchedule = { arrangeScheduleTask = null },
@@ -1064,7 +988,7 @@ private fun CalendarMonthView(
 private fun CalendarListView(
     modifier: Modifier,
     tasks: List<TaskItem>,
-    selectedDayIso: String,
+    gs.selectedDayIso.value: String,
     todayIso: String,
     isAr: Boolean,
     is24h: Boolean,
@@ -1077,13 +1001,13 @@ private fun CalendarListView(
     onLongClickTask: (TaskItem) -> Unit
 ) {
     val dayAll = tasks.filter {
-        TaktDates.taskOccursOnDate(it, selectedDayIso) &&
+        TaktDates.taskOccursOnDate(it, gs.selectedDayIso.value) &&
             !it.wontDo &&
             (selectedListFilters.isEmpty() || it.listName in selectedListFilters)
     }.sortedBy { it.startMinutes ?: 9999 }
-    val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, selectedDayIso, todayIso) }
-    val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, selectedDayIso, todayIso) }
-    val sectionTitle = when (TaktDates.daysUntil(selectedDayIso)) {
+    val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, gs.selectedDayIso.value, todayIso) }
+    val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, gs.selectedDayIso.value, todayIso) }
+    val sectionTitle = when (TaktDates.daysUntil(gs.selectedDayIso.value)) {
         0 -> if (isAr) "اليوم" else "TODAY"
         -1 -> if (isAr) "أمس" else "YESTERDAY"
         1 -> if (isAr) "غداً" else "TOMORROW"
@@ -1115,7 +1039,7 @@ private fun CalendarListView(
                             activeDayTasks.forEachIndexed { idx, t ->
                                 ListDayTaskRow(
                                     task = t,
-                                    isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
+                                    isDone = calIsTaskDoneOn(t, gs.selectedDayIso.value, todayIso),
                                     is24h = is24h,
                                     onToggleDone = { onToggleDone(t) },
                                     onClick = { onEditTask(t) },
@@ -1165,7 +1089,7 @@ private fun CalendarListView(
                                 completedDayTasks.forEachIndexed { idx, t ->
                                     ListDayTaskRow(
                                         task = t,
-                                        isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
+                                        isDone = calIsTaskDoneOn(t, gs.selectedDayIso.value, todayIso),
                                         is24h = is24h,
                                         onToggleDone = { onToggleDone(t) },
                                         onClick = { onEditTask(t) },
@@ -1960,4 +1884,75 @@ private fun CalendarTopBarSection(
             }
 
 
+}
+
+
+@Composable
+private fun CalendarWeekDayStrip(
+    modifier: Modifier,
+    timeAxisWidth: androidx.compose.ui.unit.Dp,
+    weekNum: Int,
+    headerDays: List<String>,
+    todayIso: String,
+    selectedDayIso: String,
+    onSelectDay: (String) -> Unit
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.width(timeAxisWidth),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "W$weekNum",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        headerDays.forEach { iso ->
+            val isToday = iso == todayIso
+            val isSel = iso == selectedDayIso
+            val dayInteraction = remember(iso) { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = dayInteraction,
+                        indication = null
+                    ) { onSelectDay(iso) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    TaktDates.shortDayName(iso),
+                    fontSize = 11.sp,
+                    color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isToday && isSel -> TaktPurple
+                                isToday -> TaktPurple.copy(alpha = 0.85f)
+                                isSel -> TaktPurple.copy(alpha = 0.28f)
+                                else -> Color.Transparent
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        TaktDates.dayNumber(iso).toString(),
+                        fontSize = 12.sp,
+                        fontWeight = if (isToday || isSel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isToday) Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
 }
