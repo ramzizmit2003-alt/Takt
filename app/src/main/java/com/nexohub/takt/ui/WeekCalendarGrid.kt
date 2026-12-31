@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal class CalendarGridState(todayIso: String) {
