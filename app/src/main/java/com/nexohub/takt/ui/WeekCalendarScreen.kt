@@ -452,142 +452,29 @@ fun WeekCalendarScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // --- Clean Top Calendar Bar (NO ‹ › navigation arrows!) ---
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { jumpToToday() }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        headerLabel,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        maxLines = 1
-                    )
-                    if (isAwayFromToday) {
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            color = TaktPurple.copy(alpha = 0.2f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                if (isAr) "اليوم" else "Today",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TaktPurpleGlow,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+            CalendarTopBarSection(
+                headerLabel = headerLabel,
+                isAr = isAr,
+                isAwayFromToday = isAwayFromToday,
+                showArrangeDrawer = showArrangeDrawer,
+                showViewStrip = showViewStrip,
+                showMoreMenu = showMoreMenu,
+                showCompletedInCal = showCompletedInCal,
+                viewMode = viewMode,
+                filteredTasks = filteredTasks,
+                visibleDays = visibleDays,
+                onJumpToToday = jumpToToday,
+                onOpenArrange = { showArrangeDrawer = true },
+                onToggleViewStrip = { showViewStrip = !showViewStrip },
+                onToggleMoreMenu = { showMoreMenu = it },
+                onOpenFilterLists = { showMoreMenu = false; showFilterListsDialog = true },
+                onToggleCompletedInCal = { showCompletedInCal = !showCompletedInCal; showMoreMenu = false },
+                onSelectViewMode = { key ->
+                    viewMode = key
+                    showViewStrip = false
+                    selectedTaskId = null
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showArrangeDrawer = true }) {
-                    Icon(
-                        Icons.Default.FormatListBulleted,
-                        contentDescription = "Arrange Tasks",
-                        tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(onClick = { showViewStrip = !showViewStrip }) {
-                    Icon(
-                        Icons.Default.DateRange,
-                        contentDescription = "View Mode",
-                        tint = if (showViewStrip) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Box {
-                    IconButton(onClick = { showMoreMenu = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More")
-                    }
-                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (isAr) "نطاق العرض" else "Filter View Range") },
-                            onClick = { showMoreMenu = false; showFilterListsDialog = true }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (showCompletedInCal) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
-                            onClick = { showCompletedInCal = !showCompletedInCal; showMoreMenu = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isAr) "ترتيب المهام" else "Arrange Tasks") },
-                            onClick = { showArrangeDrawer = true; showMoreMenu = false }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isAr) "مشاركة الجدول" else "Share") },
-                            onClick = {
-                                showMoreMenu = false
-                                val body = filteredTasks.filter { it.dueDateIso in visibleDays }
-                                    .joinToString("\n") { "• ${it.title} (${it.dueDateIso})" }
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, body.ifBlank { "No scheduled tasks" })
-                                }
-                                ctx.startActivity(Intent.createChooser(intent, "Share Schedule"))
-                            }
-                        )
-                    }
-                }
-            }
-
-            // --- Inline TickTick-style View Switcher ---
-            if (showViewStrip) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(
-                            Triple("LIST", "List", Icons.Default.FormatListBulleted),
-                            Triple("MONTH", "Month", Icons.Default.CalendarMonth),
-                            Triple("DAY", "Day", Icons.Default.Today),
-                            Triple("3DAY", "3 Day", Icons.Default.ViewDay),
-                            Triple("WEEK", "Week", Icons.Default.DateRange)
-                        ).forEach { (key, label, icon) ->
-                            val isSel = viewMode == key
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) TaktPurple.copy(alpha = 0.22f) else Color.Transparent)
-                                    .clickable {
-                                        viewMode = key
-                                        showViewStrip = false
-                                        selectedTaskId = null
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    icon,
-                                    contentDescription = label,
-                                    tint = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            )
 
             if (viewMode == "MONTH") {
                 CalendarMonthView(
@@ -1913,4 +1800,164 @@ private fun CalendarAllDayStrip(
             }
         }
     }
+}
+
+
+@Composable
+private fun CalendarTopBarSection(
+    headerLabel: String,
+    isAr: Boolean,
+    isAwayFromToday: Boolean,
+    showArrangeDrawer: Boolean,
+    showViewStrip: Boolean,
+    showMoreMenu: Boolean,
+    showCompletedInCal: Boolean,
+    viewMode: String,
+    filteredTasks: List<TaskItem>,
+    visibleDays: List<String>,
+    onJumpToToday: () -> Unit,
+    onOpenArrange: () -> Unit,
+    onToggleViewStrip: () -> Unit,
+    onToggleMoreMenu: (Boolean) -> Unit,
+    onOpenFilterLists: () -> Unit,
+    onToggleCompletedInCal: () -> Unit,
+    onSelectViewMode: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+            // --- Clean Top Calendar Bar (NO ‹ › navigation arrows!) ---
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onJumpToToday() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        headerLabel,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        maxLines = 1
+                    )
+                    if (isAwayFromToday) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            color = TaktPurple.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (isAr) "اليوم" else "Today",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TaktPurpleGlow,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { onOpenArrange() }) {
+                    Icon(
+                        Icons.Default.FormatListBulleted,
+                        contentDescription = "Arrange Tasks",
+                        tint = if (showArrangeDrawer) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(onClick = { onToggleViewStrip() }) {
+                    Icon(
+                        Icons.Default.DateRange,
+                        contentDescription = "View Mode",
+                        tint = if (showViewStrip) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Box {
+                    IconButton(onClick = { onToggleMoreMenu(true) }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More")
+                    }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { onToggleMoreMenu(false) }) {
+                        DropdownMenuItem(
+                            text = { Text(if (isAr) "نطاق العرض" else "Filter View Range") },
+                            onClick = { onOpenFilterLists() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (showCompletedInCal) (if (isAr) "إخفاء المكتملة" else "Hide Completed") else (if (isAr) "إظهار المكتملة" else "Show Completed")) },
+                            onClick = { onToggleCompletedInCal() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isAr) "ترتيب المهام" else "Arrange Tasks") },
+                            onClick = { onOpenArrange(); onToggleMoreMenu(false) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isAr) "مشاركة الجدول" else "Share") },
+                            onClick = {
+                                onToggleMoreMenu(false)
+                                val body = filteredTasks.filter { it.dueDateIso in visibleDays }
+                                    .joinToString("\n") { "• ${it.title} (${it.dueDateIso})" }
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, body.ifBlank { "No scheduled tasks" })
+                                }
+                                ctx.startActivity(Intent.createChooser(intent, "Share Schedule"))
+                            }
+                        )
+                    }
+                }
+            }
+
+            // --- Inline TickTick-style View Switcher ---
+            if (showViewStrip) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            Triple("LIST", "List", Icons.Default.FormatListBulleted),
+                            Triple("MONTH", "Month", Icons.Default.CalendarMonth),
+                            Triple("DAY", "Day", Icons.Default.Today),
+                            Triple("3DAY", "3 Day", Icons.Default.ViewDay),
+                            Triple("WEEK", "Week", Icons.Default.DateRange)
+                        ).forEach { (key, label, icon) ->
+                            val isSel = viewMode == key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) TaktPurple.copy(alpha = 0.22f) else Color.Transparent)
+                                    .clickable {
+                                        onSelectViewMode(key)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    icon,
+                                    contentDescription = label,
+                                    tint = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+
 }

@@ -158,6 +158,89 @@ internal fun CalendarTimelineGrid(
                                         gridRootSize = coords.size
                                     }
                             ) {
+                                CalendarHourRows(
+                                    gs = gs,
+                                    visibleDays = visibleDays,
+                                    todayIso = todayIso,
+                                    is24h = is24h,
+                                    timeAxisWidth = timeAxisWidth,
+                                    hourSpanFloats = hourSpanFloats,
+                                    hourTopFloats = hourTopFloats
+                                )
+                                CalendarAxisHighlightLabels(
+                                    axisHighlightTimes = axisHighlightTimes,
+                                    is24h = is24h,
+                                    timeAxisWidth = timeAxisWidth,
+                                    minuteToYDp = minuteToYDp
+                                )
+                                CalendarEmptySlotOverlay(
+                                    gs = gs,
+                                    isAr = isAr,
+                                    is24h = is24h,
+                                    visibleDays = visibleDays,
+                                    arrangeDraggingTask = arrangeDraggingTask,
+                                    arrangeDragPreviewIso = arrangeDragPreviewIso,
+                                    arrangeDragPreviewMin = arrangeDragPreviewMin,
+                                    timeAxisWidth = timeAxisWidth,
+                                    hourHeightPx = hourHeightPx,
+                                    totalGridHeight = totalGridHeight,
+                                    minuteToYDp = minuteToYDp,
+                                    yPxToMinute = yPxToMinute
+                                )
+                                CalendarTimedTasksOverlay(
+                                    gs = gs,
+                                    is24h = is24h,
+                                    todayIso = todayIso,
+                                    settings = settings,
+                                    viewMode = viewMode,
+                                    visibleDays = visibleDays,
+                                    filteredTasks = filteredTasks,
+                                    timeAxisWidth = timeAxisWidth,
+                                    timeAxisWidthPx = timeAxisWidthPx,
+                                    totalGridHeight = totalGridHeight,
+                                    minuteToYDp = minuteToYDp,
+                                    minuteToYPx = minuteToYPx,
+                                    yPxToMinute = yPxToMinute,
+                                    onEditTask = onEditTask,
+                                    commitTimeEdit = commitTimeEdit
+                                )
+                                CalendarNowLine(
+                                    gs = gs,
+                                    visibleDays = visibleDays,
+                                    todayIso = todayIso,
+                                    nowMinutes = nowMinutes,
+                                    timeAxisWidth = timeAxisWidth,
+                                    minuteToYDp = minuteToYDp
+                                )
+                                BoxScopeSelectedTaskBar(
+                                    scope = this,
+                                    gs = gs,
+                                    todayIso = todayIso,
+                                    visibleDays = visibleDays,
+                                    filteredTasks = filteredTasks,
+                                    timeAxisWidth = timeAxisWidth,
+                                    minuteToYDp = minuteToYDp,
+                                    onToggleTaskDetached = onToggleTaskDetached,
+                                    onUpdateTask = onUpdateTask,
+                                    onDuplicateTask = onDuplicateTask,
+                                    handleDeleteRequest = handleDeleteRequest
+                                )
+                            }
+                        }
+}
+
+@Composable
+private fun CalendarHourRows(
+    gs: CalendarGridState,
+    visibleDays: List<String>,
+    todayIso: String,
+    is24h: Boolean,
+    timeAxisWidth: Dp,
+    hourSpanFloats: FloatArray,
+    hourTopFloats: FloatArray
+) {
+    var collapseEarlyMorning by gs.collapseEarlyMorning
+    var collapseLateNight by gs.collapseLateNight
                                 // 1. Hour rows & subtle Today column highlight (with real quiet-hour collapse bands)
                                 for (h in 0..23) {
                                     val rowSpan = hourSpanFloats[h]
@@ -227,6 +310,16 @@ internal fun CalendarTimelineGrid(
                                     }
                                 }
 
+
+}
+
+@Composable
+private fun CalendarAxisHighlightLabels(
+    axisHighlightTimes: List<Int>,
+    is24h: Boolean,
+    timeAxisWidth: Dp,
+    minuteToYDp: (Int) -> Dp
+) {
                                 // 2. Exact highlighted time labels on the left time axis (during drag/resize/create)
                                 axisHighlightTimes.distinct().forEach { mins ->
                                     val yDp = (minuteToYDp(mins) - 8.dp).coerceAtLeast(0.dp)
@@ -247,6 +340,31 @@ internal fun CalendarTimelineGrid(
                                     )
                                 }
 
+
+}
+
+@Composable
+private fun CalendarEmptySlotOverlay(
+    gs: CalendarGridState,
+    isAr: Boolean,
+    is24h: Boolean,
+    visibleDays: List<String>,
+    arrangeDraggingTask: TaskItem?,
+    arrangeDragPreviewIso: String?,
+    arrangeDragPreviewMin: Int,
+    timeAxisWidth: Dp,
+    hourHeightPx: Float,
+    totalGridHeight: Dp,
+    minuteToYDp: (Int) -> Dp,
+    yPxToMinute: (Float) -> Int
+) {
+    var selectedTaskId by gs.selectedTaskId
+    var dragCreateDayIso by gs.dragCreateDayIso
+    var dragCreateStartMin by gs.dragCreateStartMin
+    var dragCreateEndMin by gs.dragCreateEndMin
+    var quickAddDraft by gs.quickAddDraft
+    val collapseEarlyMorning by gs.collapseEarlyMorning
+    val collapseLateNight by gs.collapseLateNight
                                 // 3. Unified Tap + Long-press Drag-to-Create empty slot overlay
                                 Row(
                                     modifier = Modifier
@@ -388,6 +506,41 @@ internal fun CalendarTimelineGrid(
                                     }
                                 }
 
+
+}
+
+@Composable
+private fun CalendarTimedTasksOverlay(
+    gs: CalendarGridState,
+    is24h: Boolean,
+    todayIso: String,
+    settings: TaktSettings,
+    viewMode: String,
+    visibleDays: List<String>,
+    filteredTasks: List<TaskItem>,
+    timeAxisWidth: Dp,
+    timeAxisWidthPx: Float,
+    totalGridHeight: Dp,
+    minuteToYDp: (Int) -> Dp,
+    minuteToYPx: (Int) -> Float,
+    yPxToMinute: (Float) -> Int,
+    onEditTask: (TaskItem) -> Unit,
+    commitTimeEdit: (TaskItem, String, Int, Int) -> Unit
+) {
+    var weekOffset by gs.weekOffset
+    var selectedDayIso by gs.selectedDayIso
+    var selectedTaskId by gs.selectedTaskId
+    var selectedTaskDateIso by gs.selectedTaskDateIso
+    var activeEditTaskId by gs.activeEditTaskId
+    var activeEditOriginIso by gs.activeEditOriginIso
+    var activeEditHostCol by gs.activeEditHostCol
+    var editDraftDateIso by gs.editDraftDateIso
+    var editDraftStartMin by gs.editDraftStartMin
+    var editDraftDurationMin by gs.editDraftDurationMin
+    val gridRootSize by gs.gridRootSize
+    val hourHeightDp by gs.hourHeightDp
+    val collapseEarlyMorning by gs.collapseEarlyMorning
+    val collapseLateNight by gs.collapseLateNight
                                 // 4. Timed Task Blocks Overlay (with direct drag-to-move & circular top/bottom resize handles!)
                                 val gridColsWidthPx = (gridRootSize.width - timeAxisWidthPx).coerceAtLeast(1f)
                                 val colWidthPx = gridColsWidthPx / visibleDays.size.coerceAtLeast(1).toFloat()
@@ -671,6 +824,20 @@ internal fun CalendarTimelineGrid(
                                     }
                                 }
 
+
+}
+
+@Composable
+private fun CalendarNowLine(
+    gs: CalendarGridState,
+    visibleDays: List<String>,
+    todayIso: String,
+    nowMinutes: Int,
+    timeAxisWidth: Dp,
+    minuteToYDp: (Int) -> Dp
+) {
+    val density = LocalDensity.current
+    val gridRootSize by gs.gridRootSize
                                 // 4.5. Live current-time red indicator line + dot on Today's column
                                 val todayColIdx = visibleDays.indexOf(todayIso)
                                 if (todayColIdx >= 0 && gridRootSize.width > 0) {
@@ -695,6 +862,29 @@ internal fun CalendarTimelineGrid(
                                     )
                                 }
 
+
+}
+
+@Composable
+private fun BoxScopeSelectedTaskBar(
+    scope: BoxScope,
+    gs: CalendarGridState,
+    todayIso: String,
+    visibleDays: List<String>,
+    filteredTasks: List<TaskItem>,
+    timeAxisWidth: Dp,
+    minuteToYDp: (Int) -> Dp,
+    onToggleTaskDetached: ((TaskItem, String) -> Unit)?,
+    onUpdateTask: (TaskItem) -> Unit,
+    onDuplicateTask: (TaskItem) -> Unit,
+    handleDeleteRequest: (TaskItem) -> Unit
+) {
+    val density = LocalDensity.current
+    var selectedTaskId by gs.selectedTaskId
+    var selectedTaskDateIso by gs.selectedTaskDateIso
+    val activeEditTaskId by gs.activeEditTaskId
+    val gridRootSize by gs.gridRootSize
+    with(scope) {
                                 // 5. Non-blocking floating action bar ABOVE selected task (Done | Duplicate | Delete)
                                 val selTask = remember(selectedTaskId, filteredTasks) {
                                     if (selectedTaskId == null) null else filteredTasks.firstOrNull { it.id == selectedTaskId }
@@ -774,7 +964,6 @@ internal fun CalendarTimelineGrid(
                                         }
                                     }
                                 }
-                            }
-                        }
 
+    }
 }
