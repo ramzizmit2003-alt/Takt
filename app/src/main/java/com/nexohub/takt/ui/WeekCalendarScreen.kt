@@ -70,7 +70,7 @@ private fun calDesaturated(base: Color, factor: Float = 0.72f, alpha: Float = 0.
     val r = base.red + (gray - base.red) * factor
     val g = base.green + (gray - base.green) * factor
     val b = base.blue + (gray - base.blue) * factor
-    return Color(red = r, green = g, blue = b, alpha = alpha)
+    return Color(red = r.coerceIn(0f, 1f), green = g.coerceIn(0f, 1f), blue = b.coerceIn(0f, 1f), alpha = alpha.coerceIn(0f, 1f))
 }
 
 private fun calIsTaskDoneOn(t: TaskItem, iso: String, todayIso: String): Boolean =
@@ -589,69 +589,14 @@ fun WeekCalendarScreen(
             }
 
             if (viewMode == "MONTH") {
-                // --- MONTH VIEW (swipe horizontally to change month, no arrows needed) ---
-                val mCal = remember(monthOffset) {
-                    TaktDates.todayCalendar().apply {
-                        set(Calendar.DAY_OF_MONTH, 1)
-                        add(Calendar.MONTH, monthOffset)
-                    }
-                }
-                val daysInMonth = mCal.getActualMaximum(Calendar.DAY_OF_MONTH)
-                val firstDow = (mCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier)) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
-                        listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach {
-                            Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    val rows = (firstDow + daysInMonth + 6) / 7
-                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (r in 0 until rows) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                for (c in 0 until 7) {
-                                    val d = r * 7 + c - firstDow + 1
-                                    if (d in 1..daysInMonth) {
-                                        val iso = TaktDates.toIso((mCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, d) })
-                                        val dayTasks = filteredTasks.filter { TaktDates.taskOccursOnDate(it, iso) }
-                                        val isToday = iso == todayIso
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(78.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isToday) TaktPurple.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
-                                                .clickable { selectedDayIso = iso; quickAddDraft = QuickAddDraft(iso, 9 * 60, 60) }
-                                                .padding(4.dp)
-                                        ) {
-                                            Text("$d", fontSize = 11.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
-                                            dayTasks.take(2).forEach { dt ->
-                                                Text(
-                                                    dt.title,
-                                                    fontSize = 9.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    color = Color.White,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(top = 2.dp)
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(if (calIsTaskDoneOn(dt, iso, todayIso)) calDesaturated(calPriorityColor(dt.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(dt.priority))
-                                                        .clickable { onEditTask(dt) }
-                                                        .padding(horizontal = 3.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                            if (dayTasks.size > 2) {
-                                                Text("+${dayTasks.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
-                                            }
-                                        }
-                                    } else {
-                                        Spacer(Modifier.weight(1f).height(78.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                CalendarMonthView(
+                    modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier),
+                    monthOffset = monthOffset,
+                    todayIso = todayIso,
+                    filteredTasks = filteredTasks,
+                    onDayClick = { iso -> selectedDayIso = iso; quickAddDraft = QuickAddDraft(iso, 9 * 60, 60) },
+                    onEditTask = onEditTask
+                )
             } else {
                 // --- PINNED WEEK STRIP (Shared across LIST, DAY, 3DAY, WEEK!) ---
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -719,223 +664,45 @@ fun WeekCalendarScreen(
                     }
 
                     if (viewMode == "LIST") {
-                        // --- UPGRADED TICKTICK-STYLE LIST VIEW ---
-                        val dayAll = tasks.filter {
-                            TaktDates.taskOccursOnDate(it, selectedDayIso) &&
-                                !it.wontDo &&
-                                (selectedListFilters.isEmpty() || it.listName in selectedListFilters)
-                        }.sortedBy { it.startMinutes ?: 9999 }
-                        val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, selectedDayIso, todayIso) }
-                        val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, selectedDayIso, todayIso) }
-                        val sectionTitle = when (TaktDates.daysUntil(selectedDayIso)) {
-                            0 -> if (isAr) "اليوم" else "TODAY"
-                            -1 -> if (isAr) "أمس" else "YESTERDAY"
-                            1 -> if (isAr) "غداً" else "TOMORROW"
-                            else -> "${TaktDates.dayNumber(selectedDayIso)} ${TaktDates.shortDayName(selectedDayIso).uppercase(Locale.US)}"
-                        }
-
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier)) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                if (activeDayTasks.isNotEmpty()) {
-                                    item(key = "sec_active_$selectedDayIso") {
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 1.dp,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                                Text(
-                                                    sectionTitle,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                                )
-                                                activeDayTasks.forEachIndexed { idx, t ->
-                                                    ListDayTaskRow(
-                                                        task = t,
-                                                        isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
-                                                        is24h = is24h,
-                                                        onToggleDone = { if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso) else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
-                                                        onClick = { onEditTask(t) },
-                                                        onLongClick = { handleDeleteRequest(t) }
-                                                    )
-                                                    if (idx < activeDayTasks.lastIndex) {
-                                                        HorizontalDivider(
-                                                            modifier = Modifier.padding(start = 46.dp, end = 14.dp),
-                                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (completedDayTasks.isNotEmpty() && showCompletedInCal) {
-                                    item(key = "sec_done_$selectedDayIso") {
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable { completedListExpanded = !completedListExpanded }
-                                                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        if (isAr) "المكتملة" else "COMPLETED",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                    Text(
-                                                        "${completedDayTasks.size}",
-                                                        fontSize = 11.sp,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                if (completedListExpanded) {
-                                                    completedDayTasks.forEachIndexed { idx, t ->
-                                                        ListDayTaskRow(
-                                                            task = t,
-                                                            isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
-                                                            is24h = is24h,
-                                                            onToggleDone = { if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso) else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso)) },
-                                                            onClick = { onEditTask(t) },
-                                                            onLongClick = { handleDeleteRequest(t) }
-                                                        )
-                                                        if (idx < completedDayTasks.lastIndex) {
-                                                            HorizontalDivider(
-                                                                modifier = Modifier.padding(start = 46.dp, end = 14.dp),
-                                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (activeDayTasks.isEmpty() && (!showCompletedInCal || completedDayTasks.isEmpty())) {
-                                    item(key = "empty_$selectedDayIso") {
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                if (isAr) "لا توجد مهام لهذا اليوم" else "No tasks for this day",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        CalendarListView(
+                            modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier),
+                            tasks = tasks,
+                            selectedDayIso = selectedDayIso,
+                            todayIso = todayIso,
+                            isAr = isAr,
+                            is24h = is24h,
+                            selectedListFilters = selectedListFilters,
+                            showCompletedInCal = showCompletedInCal,
+                            completedListExpanded = completedListExpanded,
+                            onToggleCompletedExpanded = { completedListExpanded = !completedListExpanded },
+                            onToggleDone = { t ->
+                                if (onToggleTaskDetached != null) onToggleTaskDetached(t, selectedDayIso)
+                                else onUpdateTask(TaktDates.toggleTaskCompletion(t, selectedDayIso))
+                            },
+                            onEditTask = onEditTask,
+                            onLongClickTask = handleDeleteRequest
+                        )
                     } else {
                         // --- ALL-DAY TASKS STRIP ---
-                        val allDayAny = visibleDays.any { iso -> filteredTasks.any { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) } }
-                        if (allDayAny) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 92.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-                                    .padding(start = timeAxisWidth, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                visibleDays.forEach { iso ->
-                                    val ad = filteredTasks.filter { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        ad.take(3).forEach { t ->
-                                            var pillRootOrigin by remember(t.id) { mutableStateOf(Offset.Zero) }
-                                            val latestAllDayT by rememberUpdatedState(t)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .onGloballyPositioned { coords -> pillRootOrigin = coords.positionInRoot() }
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(if (calIsTaskDoneOn(t, iso, todayIso)) calDesaturated(calPriorityColor(t.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(t.priority))
-                                                    .pointerInput(t.id) {
-                                                        val touchSlop = viewConfiguration.touchSlop
-                                                        val longPressMs = viewConfiguration.longPressTimeoutMillis
-                                                        awaitEachGesture {
-                                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                                            val downPos = down.position
-                                                            var movedEarly = false
-                                                            var releasedAsTap = false
-                                                            withTimeoutOrNull(longPressMs) {
-                                                                while (true) {
-                                                                    val event = awaitPointerEvent()
-                                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                    if (!change.pressed) {
-                                                                        if (!change.isConsumed) releasedAsTap = true
-                                                                        break
-                                                                    }
-                                                                    if ((change.position - downPos).getDistance() > touchSlop) {
-                                                                        movedEarly = true
-                                                                        break
-                                                                    }
-                                                                }
-                                                            }
-                                                            if (releasedAsTap && !movedEarly) {
-                                                                onEditTask(latestAllDayT)
-                                                            } else if (!movedEarly && !releasedAsTap) {
-                                                                var completedDrag = false
-                                                                try {
-                                                                    arrangeDraggingTask = latestAllDayT
-                                                                    reopenArrangeAfterDrop = false
-                                                                    updateArrangeDragTarget(pillRootOrigin + downPos)
-                                                                    while (true) {
-                                                                        val event = awaitPointerEvent()
-                                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                                        change.consume()
-                                                                        updateArrangeDragTarget(pillRootOrigin + change.position)
-                                                                        if (!change.pressed) break
-                                                                    }
-                                                                    completedDrag = true
-                                                                    finishArrangeDrag()
-                                                                } finally {
-                                                                    if (!completedDrag) {
-                                                                        arrangeDraggingTask = null
-                                                                        arrangeDragPreviewIso = null
-                                                                        arrangeDragOverCancel = false
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    t.title,
-                                                    fontSize = 9.sp,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        if (ad.size > 3) {
-                                            Text("+${ad.size - 3}", fontSize = 8.sp, color = TaktPurpleGlow)
-                                        }
-                                    }
-                                }
+                        CalendarAllDayStrip(
+                            visibleDays = visibleDays,
+                            filteredTasks = filteredTasks,
+                            todayIso = todayIso,
+                            timeAxisWidth = timeAxisWidth,
+                            onEditTask = onEditTask,
+                            onStartDrag = { task, rootPos ->
+                                arrangeDraggingTask = task
+                                reopenArrangeAfterDrop = false
+                                updateArrangeDragTarget(rootPos)
+                            },
+                            onDragMove = { rootPos -> updateArrangeDragTarget(rootPos) },
+                            onDragEnd = { finishArrangeDrag() },
+                            onDragCancel = {
+                                arrangeDraggingTask = null
+                                arrangeDragPreviewIso = null
+                                arrangeDragOverCancel = false
                             }
-                        }
+                        )
 
                         // --- SCROLLABLE 24H TIMELINE GRID ---
                         val scrollState = rememberScrollState()
@@ -1669,512 +1436,121 @@ fun WeekCalendarScreen(
 
         // --- Compact Bottom Quick-Add Bar (TickTick-style, auto-focus, imePadding, List & Priority) ---
         quickAddDraft?.let { draft ->
-            val focusRequester = remember(draft) { FocusRequester() }
-            val keyboardController = LocalSoftwareKeyboardController.current
-            var qaTitle by remember(draft) { mutableStateOf("") }
-            var qaDesc by remember(draft) { mutableStateOf("") }
-            var qaPriority by remember(draft) { mutableStateOf(TaskPriority.NONE) }
-            var qaList by remember(draft) { mutableStateOf("Inbox") }
-            var showPriMenu by remember { mutableStateOf(false) }
-            var showListMenu by remember { mutableStateOf(false) }
-
-            LaunchedEffect(draft) {
-                delay(80)
-                runCatching { focusRequester.requestFocus() }
-                keyboardController?.show()
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .noRippleClickable {
-                        keyboardController?.hide()
-                        quickAddDraft = null
-                    }
-            )
-            Surface(
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 10.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .imePadding()
-                    .pointerInput(Unit) { }
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        if (qaTitle.isEmpty()) {
-                            Text(
-                                if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                fontSize = 16.sp
-                            )
-                        }
-                        BasicTextField(
-                            value = qaTitle,
-                            onValueChange = { qaTitle = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            cursorBrush = SolidColor(TaktPurpleGlow),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                        )
-                    }
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        if (qaDesc.isEmpty()) {
-                            Text(
-                                if (isAr) "وصف (اختياري)" else "Description",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                fontSize = 13.sp
-                            )
-                        }
-                        BasicTextField(
-                            value = qaDesc,
-                            onValueChange = { qaDesc = it },
-                            maxLines = 2,
-                            textStyle = TextStyle(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            ),
-                            cursorBrush = SolidColor(TaktPurpleGlow),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            color = TaktPurple.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.clickable {
-                                val t = TaskItem(
-                                    title = qaTitle.trim(),
-                                    description = qaDesc.trim(),
-                                    listName = qaList,
-                                    priority = qaPriority,
-                                    dueDateIso = draft.dateIso,
-                                    isAllDay = false,
-                                    startMinutes = draft.startMin,
-                                    durationMinutes = draft.durationMin,
-                                    reminder = ReminderOption.ON_TIME
-                                )
-                                keyboardController?.hide()
-                                quickAddDraft = null
-                                onEditTask(t)
-                            }
-                        ) {
-                            Text(
-                                "${TaktDates.shortDayName(draft.dateIso)} ${TaktDates.dayNumber(draft.dateIso)}, ${formatCompactTime(draft.startMin, is24h)} - ${formatCompactTime(draft.startMin + draft.durationMin, is24h)}",
-                                color = TaktPurpleGlow,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { showPriMenu = true }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Flag, contentDescription = "Priority", tint = if (qaPriority == TaskPriority.NONE) MaterialTheme.colorScheme.onSurfaceVariant else calPriorityColor(qaPriority), modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = showPriMenu, onDismissRequest = { showPriMenu = false }) {
-                                listOf(TaskPriority.HIGH to "High", TaskPriority.MEDIUM to "Medium", TaskPriority.LOW to "Low", TaskPriority.NONE to "None").forEach { (p, lbl) ->
-                                    DropdownMenuItem(text = { Text(lbl) }, onClick = { qaPriority = p; showPriMenu = false })
-                                }
-                            }
-                        }
-                        Box {
-                            IconButton(onClick = { showListMenu = true }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Inbox, contentDescription = "List", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }) {
-                                allLists.forEach { ln ->
-                                    DropdownMenuItem(text = { Text(ln) }, onClick = { qaList = ln; showListMenu = false })
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                if (onCreateTaskWithRange != null) onCreateTaskWithRange(draft.dateIso, draft.startMin, draft.durationMin)
-                                else onCreateTaskAt(draft.dateIso, draft.startMin)
-                                quickAddDraft = null
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor", modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        FloatingActionButton(
-                            onClick = {
-                                val title = qaTitle.trim()
-                                if (title.isNotEmpty()) {
-                                    onUpdateTask(
-                                        TaskItem(
-                                            title = title,
-                                            description = qaDesc.trim(),
-                                            listName = qaList,
-                                            priority = qaPriority,
-                                            dueDateIso = draft.dateIso,
-                                            isAllDay = false,
-                                            startMinutes = draft.startMin,
-                                            durationMinutes = draft.durationMin,
-                                            reminder = ReminderOption.ON_TIME
-                                        )
-                                    )
-                                }
-                                keyboardController?.hide()
-                                quickAddDraft = null
-                            },
-                            shape = CircleShape,
-                            containerColor = if (qaTitle.isNotBlank()) TaktPurple else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (qaTitle.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.Default.Send, contentDescription = "Save", modifier = Modifier.size(18.dp))
-                        }
-                    }
+            CalendarQuickAddOverlay(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                draft = draft,
+                isAr = isAr,
+                is24h = is24h,
+                allLists = allLists,
+                onDismiss = { quickAddDraft = null },
+                onSave = { task ->
+                    onUpdateTask(task)
+                    quickAddDraft = null
+                },
+                onOpenFullEditor = { task ->
+                    quickAddDraft = null
+                    onEditTask(task)
+                },
+                onOpenFullEditorRange = { dateIso, startMin, durMin ->
+                    if (onCreateTaskWithRange != null) onCreateTaskWithRange(dateIso, startMin, durMin)
+                    else onCreateTaskAt(dateIso, startMin)
+                    quickAddDraft = null
                 }
-            }
+            )
         }
 
         // --- Arrange Tasks Right-Side Drawer Panel (Unscheduled Only + Direct Drag-and-Drop!) ---
         if (showArrangeDrawer) {
-            val isDraggingOut = arrangeDraggingTask != null
-            if (!isDraggingOut) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.4f))
-                        .noRippleClickable { showArrangeDrawer = false }
-                )
-            }
-            Surface(
-                tonalElevation = 10.dp,
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(290.dp)
-                    .alpha(if (isDraggingOut) 0f else 1f)
-            ) {
-                Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isAr) "ترتيب المهام" else "Arrange Tasks", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { showArrangeDrawer = false }) { Icon(Icons.Default.Close, null) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        listOf("List", "Priority").forEachIndexed { idx, lbl ->
-                            val sel = arrangeTab == idx
-                            Column(modifier = Modifier.clickable { arrangeTab = idx }) {
-                                Text(
-                                    lbl,
-                                    color = if (sel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Box(Modifier.width(40.dp).height(2.5.dp).background(if (sel) TaktPurple else Color.Transparent))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-
-                    if (unscheduledTasks.isEmpty()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(
-                                if (isAr) "كل المهام مجدولة 🎉" else "All tasks are scheduled",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 13.sp
-                            )
-                        }
-                    } else {
-                        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (arrangeTab == 0) {
-                                allLists.filter { selectedListFilters.isEmpty() || it in selectedListFilters }.forEach { ln ->
-                                    val group = unscheduledTasks.filter { it.listName == ln }
-                                    if (group.isNotEmpty()) {
-                                        val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
-                                        item(key = "al_$ln") {
-                                            Text("$ic  $ln", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                        }
-                                        items(group, key = { "at_${it.id}" }) { t ->
-                                            ArrangeDraggableTaskChip(
-                                                task = t,
-                                                canDragToGrid = viewMode != "MONTH" && viewMode != "LIST",
-                                                onTap = {
-                                                    arrangeScheduleTask = t
-                                                    showArrangeDrawer = false
-                                                },
-                                                onDragStart = { startRoot ->
-                                                    arrangeDraggingTask = t
-                                                    reopenArrangeAfterDrop = true
-                                                    updateArrangeDragTarget(startRoot)
-                                                },
-                                                onDragMove = { curRoot ->
-                                                    updateArrangeDragTarget(curRoot)
-                                                },
-                                                onDragEnd = { finishArrangeDrag() }
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                listOf(
-                                    TaskPriority.HIGH to "HIGH PRIORITY",
-                                    TaskPriority.MEDIUM to "MEDIUM PRIORITY",
-                                    TaskPriority.LOW to "LOW PRIORITY",
-                                    TaskPriority.NONE to "NO PRIORITY"
-                                ).forEach { (pr, hdr) ->
-                                    val group = unscheduledTasks.filter { it.priority == pr }
-                                    if (group.isNotEmpty()) {
-                                        item(key = "ap_$hdr") {
-                                            Text(hdr, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                                        }
-                                        items(group, key = { "apt_${it.id}" }) { t ->
-                                            ArrangeDraggableTaskChip(
-                                                task = t,
-                                                canDragToGrid = viewMode != "MONTH" && viewMode != "LIST",
-                                                onTap = {
-                                                    arrangeScheduleTask = t
-                                                    showArrangeDrawer = false
-                                                },
-                                                onDragStart = { startRoot ->
-                                                    arrangeDraggingTask = t
-                                                    reopenArrangeAfterDrop = true
-                                                    updateArrangeDragTarget(startRoot)
-                                                },
-                                                onDragMove = { curRoot ->
-                                                    updateArrangeDragTarget(curRoot)
-                                                },
-                                                onDragEnd = { finishArrangeDrag() }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showFilterListsDialog = true }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.FilterList, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (selectedListFilters.isEmpty()) "Filter Lists" else "${selectedListFilters.size} Lists",
-                            color = TaktPurpleGlow,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
+            CalendarArrangeDrawer(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                isAr = isAr,
+                isDraggingOut = arrangeDraggingTask != null,
+                arrangeTab = arrangeTab,
+                onChangeTab = { arrangeTab = it },
+                unscheduledTasks = unscheduledTasks,
+                allLists = allLists,
+                listMetas = listMetas,
+                selectedListFilters = selectedListFilters,
+                canDragToGrid = viewMode != "MONTH" && viewMode != "LIST",
+                onTapTask = { t ->
+                    arrangeScheduleTask = t
+                    showArrangeDrawer = false
+                },
+                onDragStart = { t, startRoot ->
+                    arrangeDraggingTask = t
+                    reopenArrangeAfterDrop = true
+                    updateArrangeDragTarget(startRoot)
+                },
+                onDragMove = { curRoot -> updateArrangeDragTarget(curRoot) },
+                onDragEnd = { finishArrangeDrag() },
+                onOpenFilterLists = { showFilterListsDialog = true },
+                onDismiss = { showArrangeDrawer = false }
+            )
         }
     }
 
     // --- Edit Recurring Task Dialog (when dragging/resizing a recurring task) ---
-    pendingRecurringEdit?.let { pe ->
-        AlertDialog(
-            onDismissRequest = { pendingRecurringEdit = null },
-            title = { Text("Edit Recurring Task") },
-            text = {
-                Column {
-                    Text("You are changing the time of a recurring task. Please confirm the range of changes.", fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    listOf(
-                        "Only This Recurrence",
-                        "All Future Recurrences",
-                        "All Unfinished Recurrences"
-                    ).forEach { opt ->
-                        TextButton(
-                            onClick = {
-                                if (opt == "Only This Recurrence") {
-                                    // Exclude the original occurrence date from the series
-                                    val excl = (pe.task.excludedDates + pe.originDateIso).distinct()
-                                    onUpdateTask(pe.task.copy(excludedDates = excl))
-                                    // Create a standalone one-time override task at the new day/time
-                                    val standalone = pe.task.copy(
-                                        id = java.util.UUID.randomUUID().toString(),
-                                        dueDateIso = pe.newDateIso,
-                                        isAllDay = false,
-                                        startMinutes = pe.newStartMin,
-                                        durationMinutes = pe.newDurationMin,
-                                        repeatRule = RepeatRule.NONE,
-                                        excludedDates = emptyList(),
-                                        completedDates = emptyList()
-                                    )
-                                    if (onAddStandaloneTask != null) onAddStandaloneTask(standalone)
-                                    else onDuplicateTask(standalone)
-                                } else {
-                                    // Update time/duration across the series without shifting start anchor accidentally
-                                    onUpdateTask(
-                                        pe.task.copy(
-                                            isAllDay = false,
-                                            startMinutes = pe.newStartMin,
-                                            durationMinutes = pe.newDurationMin
-                                        )
-                                    )
-                                }
-                                pendingRecurringEdit = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(opt, modifier = Modifier.fillMaxWidth()) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { pendingRecurringEdit = null }) { Text("CANCEL") }
-            }
-        )
-    }
-
-    // --- Delete Recurring Task Dialog ---
-    recurringDeleteTask?.let { t ->
-        AlertDialog(
-            onDismissRequest = { recurringDeleteTask = null },
-            title = { Text("Delete Recurring Task") },
-            text = {
-                Column {
-                    Text("You are deleting a recurring task. Please confirm the range of tasks to delete.", fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    listOf(
-                        "Only This Recurrence",
-                        "All Future Recurrences",
-                        "All Unfinished Recurrences"
-                    ).forEach { opt ->
-                        TextButton(
-                            onClick = {
-                                if (opt == "Only This Recurrence") {
-                                    val occIso = selectedTaskDateIso ?: t.dueDateIso
-                                    onUpdateTask(t.copy(excludedDates = (t.excludedDates + occIso).distinct()))
-                                    selectedTaskId = null
-                                    selectedTaskDateIso = null
-                                } else {
-                                    onDeleteTask(t)
-                                    selectedTaskId = null
-                                    selectedTaskDateIso = null
-                                }
-                                recurringDeleteTask = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(opt, modifier = Modifier.fillMaxWidth()) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { recurringDeleteTask = null }) { Text("CANCEL") }
-            }
-        )
-    }
-
-    // --- Multi-Select Filter Lists Dialog ---
-    if (showFilterListsDialog) {
-        var draft by remember { mutableStateOf(selectedListFilters) }
-        AlertDialog(
-            onDismissRequest = { showFilterListsDialog = false },
-            title = { Text("Filter") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { draft = emptySet() }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("All", modifier = Modifier.weight(1f), fontWeight = if (draft.isEmpty()) FontWeight.Bold else FontWeight.Normal)
-                        RadioButton(selected = draft.isEmpty(), onClick = { draft = emptySet() })
-                    }
-                    allLists.forEach { ln ->
-                        val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
-                        val sel = ln in draft
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { draft = if (sel) draft - ln else draft + ln }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("$ic  $ln", modifier = Modifier.weight(1f))
-                            Checkbox(checked = sel, onCheckedChange = { draft = if (it) draft + ln else draft - ln })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedListFilters = draft; showFilterListsDialog = false }) {
-                    Text("OK", color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFilterListsDialog = false }) { Text("CANCEL") }
-            }
-        )
-    }
-
-    // --- Quick Schedule Slot Picker (tap fallback in Arrange Tasks) ---
-    arrangeScheduleTask?.let { t ->
-        var pickedDay by remember(t.id) { mutableStateOf(selectedDayIso) }
-        var pickedHour by remember(t.id) { mutableIntStateOf(((t.startMinutes ?: (9 * 60)) / 60).coerceIn(0, 23)) }
-        AlertDialog(
-            onDismissRequest = { arrangeScheduleTask = null },
-            title = { Text("Schedule: ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        weekDays.forEach { dIso ->
-                            val sel = pickedDay == dIso
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sel) TaktPurple else Color.Transparent)
-                                    .clickable { pickedDay = dIso }
-                                    .padding(horizontal = 5.dp, vertical = 4.dp)
-                            ) {
-                                Text(TaktDates.shortDayName(dIso).take(1), fontSize = 10.sp, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(TaktDates.dayNumber(dIso).toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                    Text("Start Hour", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        IconButton(onClick = { pickedHour = (pickedHour + 23) % 24 }) { Icon(Icons.Default.Remove, null) }
-                        Text(formatCompactTime(pickedHour * 60, is24h), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
-                        IconButton(onClick = { pickedHour = (pickedHour + 1) % 24 }) { Icon(Icons.Default.Add, null) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onUpdateTask(t.copy(dueDateIso = pickedDay, isAllDay = false, startMinutes = pickedHour * 60))
-                    arrangeScheduleTask = null
-                }) { Text("SCHEDULE", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { arrangeScheduleTask = null }) { Text("CANCEL") }
-            }
-        )
-    }
+    CalendarDialogs(
+        pendingRecurringEdit = pendingRecurringEdit,
+        onDismissPendingEdit = { pendingRecurringEdit = null },
+        onEditThisOnly = { pe ->
+            val excl = (pe.task.excludedDates + pe.originDateIso).distinct()
+            onUpdateTask(pe.task.copy(excludedDates = excl))
+            val standalone = pe.task.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                dueDateIso = pe.newDateIso,
+                isAllDay = false,
+                startMinutes = pe.newStartMin,
+                durationMinutes = pe.newDurationMin,
+                repeatRule = RepeatRule.NONE,
+                excludedDates = emptyList(),
+                completedDates = emptyList()
+            )
+            if (onAddStandaloneTask != null) onAddStandaloneTask(standalone)
+            else onDuplicateTask(standalone)
+            pendingRecurringEdit = null
+        },
+        onEditAll = { pe ->
+            onUpdateTask(
+                pe.task.copy(
+                    isAllDay = false,
+                    startMinutes = pe.newStartMin,
+                    durationMinutes = pe.newDurationMin
+                )
+            )
+            pendingRecurringEdit = null
+        },
+        recurringDeleteTask = recurringDeleteTask,
+        selectedTaskDateIso = selectedTaskDateIso,
+        onDismissRecurringDelete = { recurringDeleteTask = null },
+        onDeleteThisOnly = { t, occIso ->
+            onUpdateTask(t.copy(excludedDates = (t.excludedDates + occIso).distinct()))
+            selectedTaskId = null
+            selectedTaskDateIso = null
+            recurringDeleteTask = null
+        },
+        onDeleteAll = { t ->
+            onDeleteTask(t)
+            selectedTaskId = null
+            selectedTaskDateIso = null
+            recurringDeleteTask = null
+        },
+        showFilterListsDialog = showFilterListsDialog,
+        allLists = allLists,
+        listMetas = listMetas,
+        selectedListFilters = selectedListFilters,
+        onApplyListFilters = { selectedListFilters = it; showFilterListsDialog = false },
+        onDismissFilterLists = { showFilterListsDialog = false },
+        arrangeScheduleTask = arrangeScheduleTask,
+        selectedDayIso = selectedDayIso,
+        weekDays = weekDays,
+        is24h = is24h,
+        onDismissArrangeSchedule = { arrangeScheduleTask = null },
+        onScheduleTask = { updated ->
+            onUpdateTask(updated)
+            arrangeScheduleTask = null
+        }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2349,4 +1725,820 @@ private fun assignCalendarOverlapLanes(tasks: List<TaskItem>): Map<String, Calen
     }
     flushCluster()
     return result
+}
+
+
+@Composable
+private fun CalendarMonthView(
+    modifier: Modifier,
+    monthOffset: Int,
+    todayIso: String,
+    filteredTasks: List<TaskItem>,
+    onDayClick: (String) -> Unit,
+    onEditTask: (TaskItem) -> Unit
+) {
+    val mCal = remember(monthOffset) {
+        TaktDates.todayCalendar().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MONTH, monthOffset)
+        }
+    }
+    val daysInMonth = mCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val firstDow = (mCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY + 7) % 7
+    Column(modifier = modifier) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+            listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach {
+                Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val rows = (firstDow + daysInMonth + 6) / 7
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (r in 0 until rows) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (c in 0 until 7) {
+                        val d = r * 7 + c - firstDow + 1
+                        if (d in 1..daysInMonth) {
+                            val iso = TaktDates.toIso((mCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, d) })
+                            val dayTasks = filteredTasks.filter { TaktDates.taskOccursOnDate(it, iso) }
+                            val isToday = iso == todayIso
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(78.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isToday) TaktPurple.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
+                                    .clickable { onDayClick(iso) }
+                                    .padding(4.dp)
+                            ) {
+                                Text("$d", fontSize = 11.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal, color = if (isToday) TaktPurpleGlow else MaterialTheme.colorScheme.onSurface)
+                                dayTasks.take(2).forEach { dt ->
+                                    Text(
+                                        dt.title,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (calIsTaskDoneOn(dt, iso, todayIso)) calDesaturated(calPriorityColor(dt.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(dt.priority))
+                                            .clickable { onEditTask(dt) }
+                                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                                    )
+                                }
+                                if (dayTasks.size > 2) {
+                                    Text("+${dayTasks.size - 2}", fontSize = 8.sp, color = TaktPurpleGlow)
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f).height(78.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarListView(
+    modifier: Modifier,
+    tasks: List<TaskItem>,
+    selectedDayIso: String,
+    todayIso: String,
+    isAr: Boolean,
+    is24h: Boolean,
+    selectedListFilters: Set<String>,
+    showCompletedInCal: Boolean,
+    completedListExpanded: Boolean,
+    onToggleCompletedExpanded: () -> Unit,
+    onToggleDone: (TaskItem) -> Unit,
+    onEditTask: (TaskItem) -> Unit,
+    onLongClickTask: (TaskItem) -> Unit
+) {
+    val dayAll = tasks.filter {
+        TaktDates.taskOccursOnDate(it, selectedDayIso) &&
+            !it.wontDo &&
+            (selectedListFilters.isEmpty() || it.listName in selectedListFilters)
+    }.sortedBy { it.startMinutes ?: 9999 }
+    val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, selectedDayIso, todayIso) }
+    val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, selectedDayIso, todayIso) }
+    val sectionTitle = when (TaktDates.daysUntil(selectedDayIso)) {
+        0 -> if (isAr) "اليوم" else "TODAY"
+        -1 -> if (isAr) "أمس" else "YESTERDAY"
+        1 -> if (isAr) "غداً" else "TOMORROW"
+        else -> "${TaktDates.dayNumber(selectedDayIso)} ${TaktDates.shortDayName(selectedDayIso).uppercase(Locale.US)}"
+    }
+
+    Box(modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (activeDayTasks.isNotEmpty()) {
+                item(key = "sec_active_$selectedDayIso") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text(
+                                sectionTitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            activeDayTasks.forEachIndexed { idx, t ->
+                                ListDayTaskRow(
+                                    task = t,
+                                    isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
+                                    is24h = is24h,
+                                    onToggleDone = { onToggleDone(t) },
+                                    onClick = { onEditTask(t) },
+                                    onLongClick = { onLongClickTask(t) }
+                                )
+                                if (idx < activeDayTasks.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 46.dp, end = 14.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (completedDayTasks.isNotEmpty() && showCompletedInCal) {
+                item(key = "sec_done_$selectedDayIso") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleCompletedExpanded() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (isAr) "المكتملة" else "COMPLETED",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "${completedDayTasks.size}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (completedListExpanded) {
+                                completedDayTasks.forEachIndexed { idx, t ->
+                                    ListDayTaskRow(
+                                        task = t,
+                                        isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
+                                        is24h = is24h,
+                                        onToggleDone = { onToggleDone(t) },
+                                        onClick = { onEditTask(t) },
+                                        onLongClick = { onLongClickTask(t) }
+                                    )
+                                    if (idx < completedDayTasks.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 46.dp, end = 14.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (activeDayTasks.isEmpty() && (!showCompletedInCal || completedDayTasks.isEmpty())) {
+                item(key = "empty_$selectedDayIso") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (isAr) "لا توجد مهام لهذا اليوم" else "No tasks for this day",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarQuickAddOverlay(
+    modifier: Modifier,
+    draft: QuickAddDraft,
+    isAr: Boolean,
+    is24h: Boolean,
+    allLists: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (TaskItem) -> Unit,
+    onOpenFullEditor: (TaskItem) -> Unit,
+    onOpenFullEditorRange: (String, Int, Int) -> Unit
+) {
+    val focusRequester = remember(draft) { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var qaTitle by remember(draft) { mutableStateOf("") }
+    var qaDesc by remember(draft) { mutableStateOf("") }
+    var qaPriority by remember(draft) { mutableStateOf(TaskPriority.NONE) }
+    var qaList by remember(draft) { mutableStateOf("Inbox") }
+    var showPriMenu by remember { mutableStateOf(false) }
+    var showListMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(draft) {
+        delay(80)
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.35f))
+            .noRippleClickable {
+                keyboardController?.hide()
+                onDismiss()
+            }
+    )
+    Surface(
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 10.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .imePadding()
+            .pointerInput(Unit) { }
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                if (qaTitle.isEmpty()) {
+                    Text(
+                        if (isAr) "ماذا تريد أن تفعل؟" else "What would you like to do?",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        fontSize = 16.sp
+                    )
+                }
+                BasicTextField(
+                    value = qaTitle,
+                    onValueChange = { qaTitle = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    cursorBrush = SolidColor(TaktPurpleGlow),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                if (qaDesc.isEmpty()) {
+                    Text(
+                        if (isAr) "وصف (اختياري)" else "Description",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        fontSize = 13.sp
+                    )
+                }
+                BasicTextField(
+                    value = qaDesc,
+                    onValueChange = { qaDesc = it },
+                    maxLines = 2,
+                    textStyle = TextStyle(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    ),
+                    cursorBrush = SolidColor(TaktPurpleGlow),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = TaktPurple.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.clickable {
+                        val t = TaskItem(
+                            title = qaTitle.trim(),
+                            description = qaDesc.trim(),
+                            listName = qaList,
+                            priority = qaPriority,
+                            dueDateIso = draft.dateIso,
+                            isAllDay = false,
+                            startMinutes = draft.startMin,
+                            durationMinutes = draft.durationMin,
+                            reminder = ReminderOption.ON_TIME
+                        )
+                        keyboardController?.hide()
+                        onOpenFullEditor(t)
+                    }
+                ) {
+                    Text(
+                        "${TaktDates.shortDayName(draft.dateIso)} ${TaktDates.dayNumber(draft.dateIso)}, ${formatCompactTime(draft.startMin, is24h)} - ${formatCompactTime(draft.startMin + draft.durationMin, is24h)}",
+                        color = TaktPurpleGlow,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                Box {
+                    IconButton(onClick = { showPriMenu = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Flag, contentDescription = "Priority", tint = if (qaPriority == TaskPriority.NONE) MaterialTheme.colorScheme.onSurfaceVariant else calPriorityColor(qaPriority), modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = showPriMenu, onDismissRequest = { showPriMenu = false }) {
+                        listOf(TaskPriority.HIGH to "High", TaskPriority.MEDIUM to "Medium", TaskPriority.LOW to "Low", TaskPriority.NONE to "None").forEach { (p, lbl) ->
+                            DropdownMenuItem(text = { Text(lbl) }, onClick = { qaPriority = p; showPriMenu = false })
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { showListMenu = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Inbox, contentDescription = "List", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = showListMenu, onDismissRequest = { showListMenu = false }) {
+                        allLists.forEach { ln ->
+                            DropdownMenuItem(text = { Text(ln) }, onClick = { qaList = ln; showListMenu = false })
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        keyboardController?.hide()
+                        onOpenFullEditorRange(draft.dateIso, draft.startMin, draft.durationMin)
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Default.OpenInFull, contentDescription = "Full Editor", modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                FloatingActionButton(
+                    onClick = {
+                        val title = qaTitle.trim()
+                        if (title.isNotEmpty()) {
+                            onSave(
+                                TaskItem(
+                                    title = title,
+                                    description = qaDesc.trim(),
+                                    listName = qaList,
+                                    priority = qaPriority,
+                                    dueDateIso = draft.dateIso,
+                                    isAllDay = false,
+                                    startMinutes = draft.startMin,
+                                    durationMinutes = draft.durationMin,
+                                    reminder = ReminderOption.ON_TIME
+                                )
+                            )
+                        } else {
+                            onDismiss()
+                        }
+                        keyboardController?.hide()
+                    },
+                    shape = CircleShape,
+                    containerColor = if (qaTitle.isNotBlank()) TaktPurple else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (qaTitle.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(Icons.Default.Send, contentDescription = "Save", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarArrangeDrawer(
+    modifier: Modifier,
+    isAr: Boolean,
+    isDraggingOut: Boolean,
+    arrangeTab: Int,
+    onChangeTab: (Int) -> Unit,
+    unscheduledTasks: List<TaskItem>,
+    allLists: List<String>,
+    listMetas: List<ListMeta>,
+    selectedListFilters: Set<String>,
+    canDragToGrid: Boolean,
+    onTapTask: (TaskItem) -> Unit,
+    onDragStart: (TaskItem, Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onOpenFilterLists: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!isDraggingOut) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.4f))
+                .noRippleClickable { onDismiss() }
+        )
+    }
+    Surface(
+        tonalElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .fillMaxHeight()
+            .width(290.dp)
+            .alpha(if (isDraggingOut) 0f else 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isAr) "ترتيب المهام" else "Arrange Tasks", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, null) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                listOf("List", "Priority").forEachIndexed { idx, lbl ->
+                    val sel = arrangeTab == idx
+                    Column(modifier = Modifier.clickable { onChangeTab(idx) }) {
+                        Text(
+                            lbl,
+                            color = if (sel) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.width(40.dp).height(2.5.dp).background(if (sel) TaktPurple else Color.Transparent))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            if (unscheduledTasks.isEmpty()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (isAr) "كل المهام مجدولة 🎉" else "All tasks are scheduled",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (arrangeTab == 0) {
+                        allLists.filter { selectedListFilters.isEmpty() || it in selectedListFilters }.forEach { ln ->
+                            val group = unscheduledTasks.filter { it.listName == ln }
+                            if (group.isNotEmpty()) {
+                                val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
+                                item(key = "al_$ln") {
+                                    Text("$ic  $ln", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                                }
+                                items(group, key = { "at_${it.id}" }) { t ->
+                                    ArrangeDraggableTaskChip(
+                                        task = t,
+                                        canDragToGrid = canDragToGrid,
+                                        onTap = { onTapTask(t) },
+                                        onDragStart = { startRoot -> onDragStart(t, startRoot) },
+                                        onDragMove = onDragMove,
+                                        onDragEnd = onDragEnd
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        listOf(
+                            TaskPriority.HIGH to "HIGH PRIORITY",
+                            TaskPriority.MEDIUM to "MEDIUM PRIORITY",
+                            TaskPriority.LOW to "LOW PRIORITY",
+                            TaskPriority.NONE to "NO PRIORITY"
+                        ).forEach { (pr, hdr) ->
+                            val group = unscheduledTasks.filter { it.priority == pr }
+                            if (group.isNotEmpty()) {
+                                item(key = "ap_$hdr") {
+                                    Text(hdr, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                                }
+                                items(group, key = { "apt_${it.id}" }) { t ->
+                                    ArrangeDraggableTaskChip(
+                                        task = t,
+                                        canDragToGrid = canDragToGrid,
+                                        onTap = { onTapTask(t) },
+                                        onDragStart = { startRoot -> onDragStart(t, startRoot) },
+                                        onDragMove = onDragMove,
+                                        onDragEnd = onDragEnd
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenFilterLists() }
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.FilterList, null, tint = TaktPurpleGlow, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (selectedListFilters.isEmpty()) "Filter Lists" else "${selectedListFilters.size} Lists",
+                    color = TaktPurpleGlow,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CalendarDialogs(
+    pendingRecurringEdit: PendingTimeEdit?,
+    onDismissPendingEdit: () -> Unit,
+    onEditThisOnly: (PendingTimeEdit) -> Unit,
+    onEditAll: (PendingTimeEdit) -> Unit,
+    recurringDeleteTask: TaskItem?,
+    selectedTaskDateIso: String?,
+    onDismissRecurringDelete: () -> Unit,
+    onDeleteThisOnly: (TaskItem, String) -> Unit,
+    onDeleteAll: (TaskItem) -> Unit,
+    showFilterListsDialog: Boolean,
+    allLists: List<String>,
+    listMetas: List<ListMeta>,
+    selectedListFilters: Set<String>,
+    onApplyListFilters: (Set<String>) -> Unit,
+    onDismissFilterLists: () -> Unit,
+    arrangeScheduleTask: TaskItem?,
+    selectedDayIso: String,
+    weekDays: List<String>,
+    is24h: Boolean,
+    onDismissArrangeSchedule: () -> Unit,
+    onScheduleTask: (TaskItem) -> Unit
+) {
+    pendingRecurringEdit?.let { pe ->
+        AlertDialog(
+            onDismissRequest = onDismissPendingEdit,
+            title = { Text("Edit Recurring Task") },
+            text = {
+                Column {
+                    Text("You are changing the time of a recurring task. Please confirm the range of changes.", fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    listOf(
+                        "Only This Recurrence",
+                        "All Future Recurrences",
+                        "All Unfinished Recurrences"
+                    ).forEach { opt ->
+                        TextButton(
+                            onClick = {
+                                if (opt == "Only This Recurrence") onEditThisOnly(pe)
+                                else onEditAll(pe)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(opt, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissPendingEdit) { Text("CANCEL") }
+            }
+        )
+    }
+
+    recurringDeleteTask?.let { t ->
+        AlertDialog(
+            onDismissRequest = onDismissRecurringDelete,
+            title = { Text("Delete Recurring Task") },
+            text = {
+                Column {
+                    Text("You are deleting a recurring task. Please confirm the range of tasks to delete.", fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    listOf(
+                        "Only This Recurrence",
+                        "All Future Recurrences",
+                        "All Unfinished Recurrences"
+                    ).forEach { opt ->
+                        TextButton(
+                            onClick = {
+                                if (opt == "Only This Recurrence") onDeleteThisOnly(t, selectedTaskDateIso ?: t.dueDateIso)
+                                else onDeleteAll(t)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(opt, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissRecurringDelete) { Text("CANCEL") }
+            }
+        )
+    }
+
+    if (showFilterListsDialog) {
+        var draft by remember { mutableStateOf(selectedListFilters) }
+        AlertDialog(
+            onDismissRequest = onDismissFilterLists,
+            title = { Text("Filter") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { draft = emptySet() }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("All", modifier = Modifier.weight(1f), fontWeight = if (draft.isEmpty()) FontWeight.Bold else FontWeight.Normal)
+                        RadioButton(selected = draft.isEmpty(), onClick = { draft = emptySet() })
+                    }
+                    allLists.forEach { ln ->
+                        val ic = listMetas.firstOrNull { it.name == ln }?.icon ?: "📋"
+                        val sel = ln in draft
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { draft = if (sel) draft - ln else draft + ln }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("$ic  $ln", modifier = Modifier.weight(1f))
+                            Checkbox(checked = sel, onCheckedChange = { draft = if (it) draft + ln else draft - ln })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onApplyListFilters(draft) }) {
+                    Text("OK", color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissFilterLists) { Text("CANCEL") }
+            }
+        )
+    }
+
+    arrangeScheduleTask?.let { t ->
+        var pickedDay by remember(t.id) { mutableStateOf(selectedDayIso) }
+        var pickedHour by remember(t.id) { mutableIntStateOf(((t.startMinutes ?: (9 * 60)) / 60).coerceIn(0, 23)) }
+        AlertDialog(
+            onDismissRequest = onDismissArrangeSchedule,
+            title = { Text("Schedule: ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Day", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        weekDays.forEach { dIso ->
+                            val sel = pickedDay == dIso
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) TaktPurple else Color.Transparent)
+                                    .clickable { pickedDay = dIso }
+                                    .padding(horizontal = 5.dp, vertical = 4.dp)
+                            ) {
+                                Text(TaktDates.shortDayName(dIso).take(1), fontSize = 10.sp, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(TaktDates.dayNumber(dIso).toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                    Text("Start Hour", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        IconButton(onClick = { pickedHour = (pickedHour + 23) % 24 }) { Icon(Icons.Default.Remove, null) }
+                        Text(formatCompactTime(pickedHour * 60, is24h), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TaktPurpleGlow)
+                        IconButton(onClick = { pickedHour = (pickedHour + 1) % 24 }) { Icon(Icons.Default.Add, null) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onScheduleTask(t.copy(dueDateIso = pickedDay, isAllDay = false, startMinutes = pickedHour * 60))
+                }) { Text("SCHEDULE", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissArrangeSchedule) { Text("CANCEL") }
+            }
+        )
+    }
+}
+
+
+@Composable
+private fun CalendarAllDayStrip(
+    visibleDays: List<String>,
+    filteredTasks: List<TaskItem>,
+    todayIso: String,
+    timeAxisWidth: androidx.compose.ui.unit.Dp,
+    onEditTask: (TaskItem) -> Unit,
+    onStartDrag: (TaskItem, Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
+) {
+    val allDayAny = visibleDays.any { iso -> filteredTasks.any { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) } }
+    if (!allDayAny) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 92.dp)
+            .verticalScroll(rememberScrollState())
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+            .padding(start = timeAxisWidth, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        visibleDays.forEach { iso ->
+            val ad = filteredTasks.filter { TaktDates.taskOccursOnDate(it, iso) && (it.isAllDay || it.startMinutes == null) }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ad.take(3).forEach { t ->
+                    key(t.id) {
+                        var pillRootOrigin by remember(t.id) { mutableStateOf(Offset.Zero) }
+                        val latestAllDayT by rememberUpdatedState(t)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coords -> pillRootOrigin = coords.positionInRoot() }
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (calIsTaskDoneOn(t, iso, todayIso)) calDesaturated(calPriorityColor(t.priority), factor = 0.78f, alpha = 0.48f) else calPriorityColor(t.priority))
+                                .pointerInput(t.id) {
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val downPos = down.position
+                                        var movedEarly = false
+                                        var releasedAsTap = false
+                                        withTimeoutOrNull(longPressMs) {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) {
+                                                    if (!change.isConsumed) releasedAsTap = true
+                                                    break
+                                                }
+                                                if ((change.position - downPos).getDistance() > touchSlop) {
+                                                    movedEarly = true
+                                                    break
+                                                }
+                                            }
+                                        }
+                                        if (releasedAsTap && !movedEarly) {
+                                            onEditTask(latestAllDayT)
+                                        } else if (!movedEarly && !releasedAsTap) {
+                                            var completedDrag = false
+                                            try {
+                                                onStartDrag(latestAllDayT, pillRootOrigin + downPos)
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                    change.consume()
+                                                    onDragMove(pillRootOrigin + change.position)
+                                                    if (!change.pressed) break
+                                                }
+                                                completedDrag = true
+                                                onDragEnd()
+                                            } finally {
+                                                if (!completedDrag) {
+                                                    onDragCancel()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                t.title,
+                                fontSize = 9.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (ad.size > 3) {
+                    Text("+${ad.size - 3}", fontSize = 8.sp, color = TaktPurpleGlow)
+                }
+            }
+        }
+    }
 }

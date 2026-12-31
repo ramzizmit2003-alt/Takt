@@ -182,6 +182,13 @@ fun TaktApp(
                 is CloudResult.Err -> {
                     cloudStatusIsError = true
                     cloudStatusMsg = res.message
+                    if (notifyOnSuccess) {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Ember sync error: ${res.message}",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
                     0
                 }
             }
