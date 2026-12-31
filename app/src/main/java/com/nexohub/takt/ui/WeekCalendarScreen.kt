@@ -471,7 +471,7 @@ fun WeekCalendarScreen(
                         weekNum = weekNum,
                         headerDays = if (viewMode == "LIST") weekDays else visibleDays,
                         todayIso = todayIso,
-                        gs.selectedDayIso.value = gs.selectedDayIso.value,
+                        selectedDayIso = gs.selectedDayIso.value,
                         onSelectDay = { iso -> gs.selectedDayIso.value = iso; gs.selectedTaskId.value = null }
                     )
 
@@ -479,7 +479,7 @@ fun WeekCalendarScreen(
                         CalendarListView(
                             modifier = Modifier.weight(1f).fillMaxWidth().then(swipeModifier),
                             tasks = tasks,
-                            gs.selectedDayIso.value = gs.selectedDayIso.value,
+                            selectedDayIso = gs.selectedDayIso.value,
                             todayIso = todayIso,
                             isAr = isAr,
                             is24h = is24h,
@@ -704,7 +704,7 @@ fun WeekCalendarScreen(
             pendingRecurringEdit = null
         },
         recurringDeleteTask = recurringDeleteTask,
-        gs.selectedTaskDateIso.value = gs.selectedTaskDateIso.value,
+        selectedTaskDateIso = gs.selectedTaskDateIso.value,
         onDismissRecurringDelete = { recurringDeleteTask = null },
         onDeleteThisOnly = { t, occIso ->
             onUpdateTask(t.copy(excludedDates = (t.excludedDates + occIso).distinct()))
@@ -725,7 +725,7 @@ fun WeekCalendarScreen(
         onApplyListFilters = { selectedListFilters = it; showFilterListsDialog = false },
         onDismissFilterLists = { showFilterListsDialog = false },
         arrangeScheduleTask = arrangeScheduleTask,
-        gs.selectedDayIso.value = gs.selectedDayIso.value,
+        selectedDayIso = gs.selectedDayIso.value,
         weekDays = weekDays,
         is24h = is24h,
         onDismissArrangeSchedule = { arrangeScheduleTask = null },
@@ -988,7 +988,7 @@ private fun CalendarMonthView(
 private fun CalendarListView(
     modifier: Modifier,
     tasks: List<TaskItem>,
-    gs.selectedDayIso.value: String,
+    selectedDayIso: String,
     todayIso: String,
     isAr: Boolean,
     is24h: Boolean,
@@ -1001,13 +1001,13 @@ private fun CalendarListView(
     onLongClickTask: (TaskItem) -> Unit
 ) {
     val dayAll = tasks.filter {
-        TaktDates.taskOccursOnDate(it, gs.selectedDayIso.value) &&
+        TaktDates.taskOccursOnDate(it, selectedDayIso) &&
             !it.wontDo &&
             (selectedListFilters.isEmpty() || it.listName in selectedListFilters)
     }.sortedBy { it.startMinutes ?: 9999 }
-    val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, gs.selectedDayIso.value, todayIso) }
-    val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, gs.selectedDayIso.value, todayIso) }
-    val sectionTitle = when (TaktDates.daysUntil(gs.selectedDayIso.value)) {
+    val activeDayTasks = dayAll.filter { !calIsTaskDoneOn(it, selectedDayIso, todayIso) }
+    val completedDayTasks = dayAll.filter { calIsTaskDoneOn(it, selectedDayIso, todayIso) }
+    val sectionTitle = when (TaktDates.daysUntil(selectedDayIso)) {
         0 -> if (isAr) "اليوم" else "TODAY"
         -1 -> if (isAr) "أمس" else "YESTERDAY"
         1 -> if (isAr) "غداً" else "TOMORROW"
@@ -1039,7 +1039,7 @@ private fun CalendarListView(
                             activeDayTasks.forEachIndexed { idx, t ->
                                 ListDayTaskRow(
                                     task = t,
-                                    isDone = calIsTaskDoneOn(t, gs.selectedDayIso.value, todayIso),
+                                    isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
                                     is24h = is24h,
                                     onToggleDone = { onToggleDone(t) },
                                     onClick = { onEditTask(t) },
@@ -1089,7 +1089,7 @@ private fun CalendarListView(
                                 completedDayTasks.forEachIndexed { idx, t ->
                                     ListDayTaskRow(
                                         task = t,
-                                        isDone = calIsTaskDoneOn(t, gs.selectedDayIso.value, todayIso),
+                                        isDone = calIsTaskDoneOn(t, selectedDayIso, todayIso),
                                         is24h = is24h,
                                         onToggleDone = { onToggleDone(t) },
                                         onClick = { onEditTask(t) },
