@@ -132,6 +132,7 @@ data class TaskItem(
     val completedDates: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val subtasks: List<SubtaskItem> = emptyList(),
+    val subtaskDoneDates: Map<String, List<String>> = emptyMap(),
     val focusedMinutes: Int = 0,
     val parentTaskId: String? = null
 )
@@ -618,6 +619,10 @@ object TaktDates {
     fun isTaskDoneOnDate(task: TaskItem, dateIso: String): Boolean =
         if (task.repeatRule == RepeatRule.NONE) task.completed
         else dateIso in task.completedDates
+
+    fun isSubtaskDoneOnDate(task: TaskItem, subtask: SubtaskItem, dateIso: String): Boolean =
+        if (task.repeatRule == RepeatRule.NONE) subtask.completed
+        else dateIso in (task.subtaskDoneDates[subtask.id] ?: emptyList())
 
     fun isTaskOverdue(task: TaskItem, todayIso: String): Boolean =
         !task.wontDo &&

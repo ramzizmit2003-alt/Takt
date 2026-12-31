@@ -991,24 +991,44 @@ fun TaskEditorSheet(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val todayIsoSub = TaktDates.todayIso()
+                            val isSubChecked = TaktDates.isSubtaskDoneOnDate(task, st, todayIsoSub)
                             Checkbox(
-                                checked = st.completed,
+                                checked = isSubChecked,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = TaktPurple,
+                                    uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    checkmarkColor = Color.White
+                                ),
                                 modifier = Modifier.size(24.dp).scale(0.84f),
                                 onCheckedChange = { checked ->
-                                    val next = task.subtasks.map {
-                                        if (it.id == st.id) it.copy(completed = checked) else it
-                                    }
-                                    val realSubs = next.filter { it.title.isNotBlank() }
-                                    val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
-                                    val today = TaktDates.todayIso()
                                     if (task.repeatRule != RepeatRule.NONE) {
-                                        val nextDates = when {
-                                            allDone -> (task.completedDates + today).distinct()
-                                            !checked -> task.completedDates - today
+                                        val curMap = task.subtaskDoneDates.toMutableMap()
+                                        val curDates = curMap[st.id] ?: emptyList()
+                                        val updatedDates = if (checked) (curDates + todayIsoSub).distinct() else (curDates - todayIsoSub)
+                                        if (updatedDates.isEmpty()) curMap.remove(st.id) else curMap[st.id] = updatedDates
+                                        val realSubs = task.subtasks.filter { it.title.isNotBlank() }
+                                        val allDoneToday = realSubs.isNotEmpty() && realSubs.all { sub ->
+                                            todayIsoSub in (curMap[sub.id] ?: emptyList())
+                                        }
+                                        val nextParentDates = when {
+                                            allDoneToday -> (task.completedDates + todayIsoSub).distinct()
+                                            !checked -> task.completedDates - todayIsoSub
                                             else -> task.completedDates
                                         }
-                                        updateTask(task.copy(subtasks = next, completedDates = nextDates))
+                                        updateTask(
+                                            task.copy(
+                                                completed = false,
+                                                subtaskDoneDates = curMap,
+                                                completedDates = nextParentDates
+                                            )
+                                        )
                                     } else {
+                                        val next = task.subtasks.map {
+                                            if (it.id == st.id) it.copy(completed = checked) else it
+                                        }
+                                        val realSubs = next.filter { it.title.isNotBlank() }
+                                        val allDone = realSubs.isNotEmpty() && realSubs.all { it.completed }
                                         val nextParentDone = when {
                                             allDone -> true
                                             !checked && task.completed -> false

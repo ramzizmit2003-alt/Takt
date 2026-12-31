@@ -279,13 +279,9 @@ class TaskReminderReceiver : BroadcastReceiver() {
 
 object TaskReminderScheduler {
     fun scheduleForTask(context: Context, task: TaskItem) {
-        if (task.completed || task.wontDo || task.dueDateIso.isBlank() || task.startMinutes == null) return
+        if (task.wontDo || task.dueDateIso.isBlank() || task.startMinutes == null) return
         if (task.reminder == ReminderOption.NONE) return
-        val cal = TaktDates.fromIso(task.dueDateIso) ?: return
-        cal.set(Calendar.HOUR_OF_DAY, task.startMinutes / 60)
-        cal.set(Calendar.MINUTE, task.startMinutes % 60)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
+        if (task.repeatRule == RepeatRule.NONE && task.completed) return
 
         val offsetMin = when (task.reminder) {
             ReminderOption.ON_TIME -> 0
@@ -296,6 +292,33 @@ object TaskReminderScheduler {
             ReminderOption.AT_END -> -task.durationMinutes
             ReminderOption.NONE -> return
         }
+
+        if (task.repeatRule != RepeatRule.NONE) {
+            val nowMs = System.currentTimeMillis()
+            val todayIso = TaktDates.todayIso()
+            if (TaktDates.taskOccursOnDate(task, todayIso) && todayIso !in task.completedDates) {
+                val calToday = TaktDates.fromIso(todayIso)
+                if (calToday != null) {
+                    calToday.set(Calendar.HOUR_OF_DAY, task.startMinutes / 60)
+                    calToday.set(Calendar.MINUTE, task.startMinutes % 60)
+                    calToday.set(Calendar.SECOND, 0)
+                    calToday.set(Calendar.MILLISECOND, 0)
+                    val triggerToday = calToday.timeInMillis - offsetMin * 60 * 1000L
+                    if (triggerToday > nowMs) {
+                        scheduleAt(context, task.id, task.title, triggerToday)
+                        return
+                    }
+                }
+            }
+            scheduleNextOccurrence(context, task)
+            return
+        }
+
+        val cal = TaktDates.fromIso(task.dueDateIso) ?: return
+        cal.set(Calendar.HOUR_OF_DAY, task.startMinutes / 60)
+        cal.set(Calendar.MINUTE, task.startMinutes % 60)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
         val triggerMs = cal.timeInMillis - offsetMin * 60 * 1000L
         if (triggerMs <= System.currentTimeMillis()) return
         scheduleAt(context, task.id, task.title, triggerMs)
@@ -333,10 +356,11 @@ object TaskReminderScheduler {
                 prev.reminder != t.reminder ||
                 prev.repeatRule != t.repeatRule ||
                 prev.completed != t.completed ||
+                prev.completedDates != t.completedDates ||
                 prev.wontDo != t.wontDo ||
                 prev.title != t.title
             if (changed) {
-                if (t.completed || t.wontDo || t.reminder == ReminderOption.NONE || t.startMinutes == null) {
+                if ((t.repeatRule == RepeatRule.NONE && t.completed) || t.wontDo || t.reminder == ReminderOption.NONE || t.startMinutes == null) {
                     cancelForTask(context, t.id)
                 } else {
                     scheduleForTask(context, t)
@@ -462,9 +486,28 @@ object TaskReminderScheduler {
             }
             for (step in 1..366) {
                 val candidateIso = TaktDates.toIso(probe)
-                if (TaktDates.taskOccursOnDate(task, candidateIso)) {
-                    scheduleForTask(context, task.copy(dueDateIso = candidateIso))
-                    return
+                if (TaktDates.taskOccursOnDate(task, candidateIso) && candidateIso !in task.completedDates) {
+                    val cal = TaktDates.fromIso(candidateIso)
+                    if (cal != null && task.startMinutes != null) {
+                        cal.set(Calendar.HOUR_OF_DAY, task.startMinutes / 60)
+                        cal.set(Calendar.MINUTE, task.startMinutes % 60)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        val offsetMin = when (task.reminder) {
+                            ReminderOption.ON_TIME -> 0
+                            ReminderOption.FIVE_MIN -> 5
+                            ReminderOption.THIRTY_MIN -> 30
+                            ReminderOption.ONE_HOUR -> 60
+                            ReminderOption.ONE_DAY -> 24 * 60
+                            ReminderOption.AT_END -> -task.durationMinutes
+                            ReminderOption.NONE -> return
+                        }
+                        val triggerMs = cal.timeInMillis - offsetMin * 60 * 1000L
+                        if (triggerMs > System.currentTimeMillis()) {
+                            scheduleAt(context, task.id, task.title, triggerMs)
+                            return
+                        }
+                    }
                 }
                 probe.add(Calendar.DAY_OF_YEAR, 1)
             }
