@@ -242,6 +242,27 @@ fun SettingsDialog(
                         ToggleRow(if (isAr) "خط على المهام المكتملة (Strikethrough)" else "Strikethrough Completed Tasks", s.strikethroughCompleted) {
                             onUpdateSettings(s.copy(strikethroughCompleted = it))
                         }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        // Theme Mode (includes Pure Black AMOLED)
+                        Text(if (isAr) "المظهر" else "Theme", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.AMOLED).forEach { m ->
+                                FilterChip(
+                                    selected = s.themeMode == m,
+                                    onClick = { onUpdateSettings(s.copy(themeMode = m)) },
+                                    label = { Text(if (m == ThemeMode.AMOLED) "AMOLED" else if (isAr) m.labelAr else m.labelEn, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        // Language
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isAr) "اللغة" else "Language", modifier = Modifier.weight(1f))
+                            FilterChip(selected = s.language == "en", onClick = { onUpdateSettings(s.copy(language = "en")) }, label = { Text("EN") })
+                            Spacer(Modifier.width(6.dp))
+                            FilterChip(selected = s.language == "ar", onClick = { onUpdateSettings(s.copy(language = "ar")) }, label = { Text("AR") })
+                        }
                     }
 
                     4 -> {
