@@ -189,62 +189,10 @@ fun SettingsDialog(
                             }
                         }
 
-                        // Theme Mode (includes Pure Black AMOLED)
-                        Text(if (isAr) "المظهر" else "Theme", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.AMOLED).forEach { m ->
-                                FilterChip(
-                                    selected = s.themeMode == m,
-                                    onClick = { onUpdateSettings(s.copy(themeMode = m)) },
-                                    label = { Text(if (m == ThemeMode.AMOLED) "AMOLED" else if (isAr) m.labelAr else m.labelEn, fontSize = 10.sp) }
-                                )
-                            }
-                        }
-
                         SettingsRow(Icons.Default.TextFields, if (isAr) "العرض والخط" else "Display") { section = 2 }
-                        SettingsRow(Icons.Default.Schedule, if (isAr) "التاريخ والوقت (ميلادي فقط)" else "Date & Time") { section = 3 }
                         SettingsRow(Icons.Default.Notifications, if (isAr) "الأصوات والتنبيهات" else "Sounds & Notifications") { section = 4 }
 
-                        // Language
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isAr) "اللغة" else "Language", modifier = Modifier.weight(1f))
-                            FilterChip(selected = s.language == "en", onClick = { onUpdateSettings(s.copy(language = "en")) }, label = { Text("EN") })
-                            Spacer(Modifier.width(6.dp))
-                            FilterChip(selected = s.language == "ar", onClick = { onUpdateSettings(s.copy(language = "ar")) }, label = { Text("AR") })
-                        }
-
                         HorizontalDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .clickable { section = 6; importStatus = "" }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.UploadFile, null, tint = TaktPurple, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(if (isAr) "استيراد (Import)" else "Import", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(if (isAr) "اختر ملف JSON مباشرةً من الهاتف" else "Pick a .json file from your phone", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        // Backup / Restore JSON (shareable to Google Drive)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isAr) "نسخ احتياطي" else "Backup JSON", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = { section = 6; importStatus = "" }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isAr) "استعادة" else "Restore JSON", fontSize = 12.sp)
-                            }
-                        }
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -296,40 +244,7 @@ fun SettingsDialog(
                         }
                     }
 
-                    3 -> {
-                        Text(if (isAr) "صيغة الوقت" else "Time Format", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TimeFormatMode.values().forEach { tf ->
-                                FilterChip(
-                                    selected = s.timeFormat == tf,
-                                    onClick = { onUpdateSettings(s.copy(timeFormat = tf)) },
-                                    label = { Text(if (isAr) tf.labelAr else tf.labelEn, fontSize = 11.sp) }
-                                )
-                            }
-                        }
-                        ToggleRow(if (isAr) "إظهار رقم الأسبوع (W)" else "Show Week Numbers (W)", s.showWeekNumbers) {
-                            onUpdateSettings(s.copy(showWeekNumbers = it))
-                        }
-                        ToggleRow(if (isAr) "وضع العد التنازلي" else "Countdown Mode", s.countdownMode) {
-                            onUpdateSettings(s.copy(countdownMode = it))
-                        }
-                        Text(
-                            if (isAr) "التقويم المعتمد: الميلادي فقط." else "Calendar: Gregorian only.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
                     4 -> {
-                        ToggleRow(if (isAr) "الإشعار اليومي (${s.dailyNotificationTime})" else "Daily Notification (${s.dailyNotificationTime})", s.dailyNotificationEnabled) {
-                            onUpdateSettings(s.copy(dailyNotificationEnabled = it))
-                        }
-                        ToggleRow(if (isAr) "تثبيت التذكير في شريط الحالة" else "Reminder Stick on Status Bar", s.reminderStickStatusBar) {
-                            onUpdateSettings(s.copy(reminderStickStatusBar = it))
-                        }
-                        ToggleRow(if (isAr) "تذكير مستمر (كل 5 د)" else "Constant Reminder", s.constantReminderEnabled) {
-                            onUpdateSettings(s.copy(constantReminderEnabled = it))
-                        }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                         Text(
                             if (isAr) "هل التذكيرات لا تعمل؟" else "Reminders Not Working?",
@@ -662,6 +577,43 @@ fun SettingsDialog(
                                 colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text(if (isAr) "حفظ الحساب" else "Save Profile") }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        Text(
+                            if (isAr) "النسخ الاحتياطي والاستيراد (JSON)" else "JSON Backup & Import",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable { section = 6; importStatus = "" }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.UploadFile, null, tint = TaktPurple, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isAr) "استيراد (Import)" else "Import", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(if (isAr) "اختر ملف JSON مباشرةً من الهاتف" else "Pick a .json file from your phone", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        // Backup / Restore JSON (shareable to Google Drive)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "نسخ احتياطي" else "Backup JSON", fontSize = 12.sp)
+                            }
+                            OutlinedButton(onClick = { section = 6; importStatus = "" }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "استعادة" else "Restore JSON", fontSize = 12.sp)
+                            }
                         }
                     }
 
