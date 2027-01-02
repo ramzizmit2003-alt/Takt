@@ -88,20 +88,172 @@ fun TaktApp(
     var state by remember { mutableStateOf(repo.loadState()) }
     val latestState by rememberUpdatedState(state)
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                state = repo.loadState()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     var cloudSession by remember { mutableStateOf(supabase?.loadSession() ?: SupabaseSession()) }
     var syncRevision by remember { mutableIntStateOf(0) }
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudStatusMsg by remember { mutableStateOf("") }
     var cloudStatusIsError by remember { mutableStateOf(false) }
+    var inboxSyncRunning by remember { mutableStateOf(false) }
+
+    suspend fun syncInboxFromSupabase(notifyOnSuccess: Boolean = false): Int {
+        if (supabase == null || inboxSyncRunning) return 0
+        val freshSession = supabase.loadSession()
+        if (!freshSession.isSignedIn) return 0
+        if (cloudSession != freshSession) {
+            cloudSession = freshSession
+        }
+        inboxSyncRunning = true
+        return try {
+            when (val res = supabase.fetchPendingInboxTasks()) {
+                is CloudResult.Ok -> {
+                    val items = res.value
+                    if (items.isEmpty()) return 0
+
+                    val current = repo.loadState()
+                    val existingIds = current.tasks.map { it.id }.toMutableSet()
+                    val newTasks = mutableListOf<TaskItem>()
+                    val ackIds = mutableListOf<String>()
+
+                    for (item in items) {
+                        val prefix = item.sourceApp.lowercase(java.util.Locale.US)
+                            .replace(Regex("[^a-z0-9]+"), "")
+                            .ifBlank { "ember" }
+                        val taskId = "${prefix}_${item.id}"
+                        if (taskId in existingIds) {
+                            // Already imported locally earlier; safe to mark imported in Supabase
+                            ackIds.add(item.id)
+                            continue
+                        }
+                        val parsedQuadrant = runCatching { Quadrant.valueOf(item.quadrant) }
+                            .getOrDefault(Quadrant.DO_FIRST)
+                        val parsedPriority = runCatching { TaskPriority.valueOf(item.priority) }
+                            .getOrDefault(TaskPriority.NONE)
+                        val cleanTags = item.tags.map { it.trim().removePrefix("#") }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                        newTasks.add(
+                            TaskItem(
+                                id = taskId,
+                                title = item.title.trim(),
+                                listName = "Inbox",
+                                priority = parsedPriority,
+                                quadrant = parsedQuadrant,
+                                dueDateIso = "",
+                                isAllDay = true,
+                                tags = cleanTags
+                            )
+                        )
+                        existingIds.add(taskId)
+                        ackIds.add(item.id)
+                    }
+
+                    // 1) Save merged tasks locally BEFORE acknowledging in Supabase
+                    if (newTasks.isNotEmpty()) {
+                        val mergedTags = (current.tags + newTasks.flatMap { it.tags }).distinct()
+                        val updated = current.copy(
+                            tasks = newTasks + current.tasks,
+                            tags = mergedTags
+                        )
+                        state = updated
+                        repo.saveState(updated)
+                        TaskReminderScheduler.rescheduleAll(ctx)
+                        onStateSaved()
+                        if (freshSession.autoSync) {
+                            syncRevision++
+                        }
+                        if (notifyOnSuccess) {
+                            val msg = if (updated.settings.language == "ar") {
+                                "تم استيراد ${newTasks.size} مهمة جديدة من Ember"
+                            } else {
+                                "Imported ${newTasks.size} new task(s) from Ember"
+                            }
+                            cloudStatusIsError = false
+                            cloudStatusMsg = msg
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+
+                    // 2) Mark each locally-persisted task as imported in takt_inbox
+                    for (inboxId in ackIds) {
+                        supabase.markInboxTaskImported(inboxId)
+                    }
+                    newTasks.size
+                }
+                is CloudResult.Err -> {
+                    cloudStatusIsError = true
+                    cloudStatusMsg = res.message
+                    if (notifyOnSuccess) {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Ember sync error: ${res.message}",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    0
+                }
+            }
+        } finally {
+            // Also check if takt_backups has a newer remote update (e.g. Ember writing directly to takt_backups)
+            runCatching {
+                val remoteCheck = supabase.fetchBackupUpdatedAt()
+                if (remoteCheck is CloudResult.Ok) {
+                    val remoteUpdatedAt = remoteCheck.value
+                    val lastSeen = supabase.getLastRemoteUpdatedAt()
+                    if (!remoteUpdatedAt.isNullOrBlank() && remoteUpdatedAt != lastSeen) {
+                        when (val dl = supabase.downloadBackup()) {
+                            is CloudResult.Ok -> {
+                                val pair = dl.value
+                                if (pair != null) {
+                                    val latestLocal = repo.loadState()
+                                    val mergedRes = repo.importJsonMerged(latestLocal, pair.first)
+                                    if (mergedRes != null) {
+                                        val changed = mergedRes.addedTasks > 0 || mergedRes.addedHabits > 0
+                                        state = mergedRes.state
+                                        repo.saveState(mergedRes.state)
+                                        if (changed) {
+                                            TaskReminderScheduler.rescheduleAll(ctx)
+                                            onStateSaved()
+                                            cloudSession = supabase.loadSession()
+                                            if (notifyOnSuccess) {
+                                                val msg = if (mergedRes.state.settings.language == "ar") {
+                                                    "تم استيراد ${mergedRes.addedTasks} مهمة جديدة من السحابة"
+                                                } else {
+                                                    "Synced +${mergedRes.addedTasks} task(s) from cloud"
+                                                }
+                                                cloudStatusIsError = false
+                                                cloudStatusMsg = msg
+                                                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            is CloudResult.Err -> {
+                                cloudStatusIsError = true
+                                cloudStatusMsg = dl.message
+                            }
+                        }
+                    }
+                }
+            }
+            inboxSyncRunning = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                state = repo.loadState()
+                if (supabase != null && supabase.loadSession().isSignedIn) {
+                    scope.launch {
+                        syncInboxFromSupabase(notifyOnSuccess = true)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(authVersion) {
         if (supabase != null) {
@@ -145,6 +297,7 @@ fun TaktApp(
                             cloudStatusMsg = res.message
                         }
                     }
+                    syncInboxFromSupabase(notifyOnSuccess = true)
                     cloudBusy = false
                 }
             }
@@ -169,6 +322,11 @@ fun TaktApp(
         }
     }
     var currentTab by remember { mutableStateOf(AppTab.TASKS) }
+    LaunchedEffect(currentTab) {
+        if (currentTab == AppTab.TASKS || currentTab == AppTab.MATRIX) {
+            syncInboxFromSupabase(notifyOnSuccess = true)
+        }
+    }
     var showMoreSheet by remember { mutableStateOf(false) }
     var reminderPopupTask by remember { mutableStateOf<TaskItem?>(null) }
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -239,6 +397,7 @@ fun TaktApp(
     var moveTargetTask by remember { mutableStateOf<TaskItem?>(null) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var undoTaskState by remember { mutableStateOf<TaskItem?>(null) }
+    var undoHabitState by remember { mutableStateOf<HabitItem?>(null) }
     var focusLinkedTask by remember { mutableStateOf<TaskItem?>(null) }
 
     // Add List / Folder / Filter dialogs
@@ -285,6 +444,7 @@ fun TaktApp(
     val isAr = state.settings.language == "ar"
     val todayIso = TaktDates.todayIso()
     val tomorrowIso = TaktDates.offsetFromTodayIso(1)
+    val activeDayIso = if (activeSmartList == SmartListType.TOMORROW) tomorrowIso else todayIso
     val next7Set = (0..6).map { TaktDates.offsetFromTodayIso(it) }.toSet()
     val overdueCount = state.tasks.count { TaktDates.isTaskOverdue(it, todayIso) }
 
@@ -824,7 +984,11 @@ fun TaktApp(
                                             leadingIcon = { Icon(Icons.Default.CheckBox, null, modifier = Modifier.size(18.dp)) },
                                             text = { Text("Done") },
                                             onClick = {
-                                                persist(state.copy(tasks = state.tasks.map { if (it.id in selectedIds) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it }))
+                                                var nextTasks = state.tasks
+                                                selectedIds.forEach { sid ->
+                                                    nextTasks = TaktDates.completeTaskListDetached(nextTasks, sid, activeDayIso, forceDone = true)
+                                                }
+                                                persist(state.copy(tasks = nextTasks))
                                                 selectedIds = emptySet(); showMultiMoreMenu = false
                                             }
                                         )
@@ -1098,7 +1262,7 @@ fun TaktApp(
                                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             val inMulti = selectedIds.isNotEmpty()
                                             val cbShape = if (inMulti) CircleShape else RoundedCornerShape(5.dp)
-                                            val cbFilled = if (inMulti) isSel else TaktDates.isTaskDoneOnDate(t, todayIso)
+                                            val cbFilled = if (inMulti) isSel else TaktDates.isTaskDoneOnDate(t, activeDayIso)
                                             val cbBorder = if (cbFilled) TaktPurple else pColor
                                             Box(
                                                 modifier = Modifier
@@ -1112,9 +1276,7 @@ fun TaktApp(
                                                         } else {
                                                             undoTaskState = t
                                                             playSoundTone(state.settings.soundTone, gentle = true)
-                                                            persist(state.copy(tasks = state.tasks.map {
-    if (it.id == t.id) TaktDates.toggleTaskCompletion(it, todayIso) else it
-}))
+                                                            persist(state.copy(tasks = TaktDates.completeTaskListDetached(state.tasks, t.id, activeDayIso)))
                                                         }
                                                     },
                                                 contentAlignment = Alignment.Center
@@ -1132,7 +1294,7 @@ fun TaktApp(
                                                         t.title,
                                                         fontSize = (15f * state.settings.fontSizeScale).sp,
                                                         fontWeight = FontWeight.Medium,
-                                                        textDecoration = if (TaktDates.isTaskDoneOnDate(t, todayIso) && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                                        textDecoration = if (TaktDates.isTaskDoneOnDate(t, activeDayIso) && state.settings.strikethroughCompleted) TextDecoration.LineThrough else TextDecoration.None,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -1169,8 +1331,8 @@ fun TaktApp(
                                 }
 
                                 // Collapsible sectioned Tasks List + Inline Today's Habit section
-                                val activeTasks = filteredTasks.filter { !TaktDates.isTaskDoneOnDate(it, todayIso) }
-                                val doneTasks = filteredTasks.filter { TaktDates.isTaskDoneOnDate(it, todayIso) }
+                                val activeTasks = filteredTasks.filter { !TaktDates.isTaskDoneOnDate(it, activeDayIso) }
+                                val doneTasks = filteredTasks.filter { TaktDates.isTaskDoneOnDate(it, activeDayIso) }
                                 val todayTabKey = if (activeSmartList == SmartListType.TODAY && todayChip.isNotBlank()) todayChip else ""
                                 val sections: List<Pair<String, List<TaskItem>>> = remember(filteredTasks, activeSmartList, groupByPriority, todayTabKey, todayIso) {
                                     if (activeSmartList == SmartListType.TODAY) {
@@ -1293,7 +1455,9 @@ fun TaktApp(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .clickable {
-                                                            val nextDates = if (done) h.completedDates - todayIso else h.completedDates + todayIso
+                                                            undoHabitState = h
+                                                            undoTaskState = null
+                                                            val nextDates = if (done) h.completedDates - todayIso else (h.completedDates + todayIso).distinct()
                                                             persist(state.copy(habits = state.habits.map { if (it.id == h.id) it.copy(completedDates = nextDates) else it }))
                                                         }
                                                 ) {
@@ -1704,12 +1868,18 @@ fun TaktApp(
                             }
 
                             // Circular Undo button bottom-left (restores completed OR deleted tasks)
-                            if ((undoTaskState != null || undoDeletedTasks.isNotEmpty()) && !showQuickAddBar && selectedIds.isEmpty()) {
+                            if ((undoTaskState != null || undoDeletedTasks.isNotEmpty() || undoHabitState != null) && !showQuickAddBar && selectedIds.isEmpty()) {
                                 SmallFloatingActionButton(
                                     onClick = {
                                         if (undoDeletedTasks.isNotEmpty()) {
                                             persist(state.copy(tasks = state.tasks + undoDeletedTasks))
                                             undoDeletedTasks = emptyList()
+                                        } else if (undoHabitState != null) {
+                                            val prevH = undoHabitState
+                                            if (prevH != null) {
+                                                persist(state.copy(habits = state.habits.map { if (it.id == prevH.id) prevH else it }))
+                                                undoHabitState = null
+                                            }
                                         } else {
                                             val prev = undoTaskState
                                             if (prev != null) {
@@ -1751,6 +1921,9 @@ fun TaktApp(
                                 val exists = state.tasks.any { it.id == upd.id }
                                 val nextTasks = if (exists) state.tasks.map { if (it.id == upd.id) upd else it } else state.tasks + upd
                                 persist(state.copy(tasks = nextTasks))
+                            },
+                            onToggleTaskDetached = { target, occIso ->
+                                persist(state.copy(tasks = TaktDates.completeTaskListDetached(state.tasks, target.id, occIso)))
                             },
                             onDeleteTask = { del -> persist(state.copy(tasks = state.tasks.filterNot { it.id == del.id })) },
                             onDuplicateTask = { src ->
@@ -1803,16 +1976,20 @@ fun TaktApp(
                             tasks = state.tasks,
                             settings = state.settings,
                             onToggleTask = { t ->
-                                persist(state.copy(tasks = state.tasks.map {
-    if (it.id == t.id) TaktDates.toggleTaskCompletion(it, todayIso) else it
-}))
+                                persist(state.copy(tasks = TaktDates.completeTaskListDetached(state.tasks, t.id, todayIso)))
                             },
                             onMoveToQuadrant = { t, q ->
                                 val syncedPrio = TaktPrioritySync.quadrantToPriority(q)
                                 persist(state.copy(tasks = state.tasks.map { if (it.id == t.id) it.copy(quadrant = q, priority = syncedPrio) else it }))
                             },
                             onQuickAddInQuadrant = { title, q ->
-                                val t = TaskItem(title = title, quadrant = q, priority = TaktPrioritySync.quadrantToPriority(q), dueDateIso = todayIso)
+                                val t = TaskItem(
+                                    title = title,
+                                    quadrant = q,
+                                    priority = TaktPrioritySync.quadrantToPriority(q),
+                                    dueDateIso = "",
+                                    isAllDay = true
+                                )
                                 persist(state.copy(tasks = state.tasks + t))
                             },
                             onEditTask = { t -> editorTask = t to false },
@@ -1946,6 +2123,10 @@ fun TaktApp(
                 onStartFocus = { t -> focusLinkedTask = t; currentTab = AppTab.FOCUS },
                 onMoveTo = { t -> moveTargetTask = t },
                 parentTaskTitle = parentTitle,
+                onDetachComplete = { target, dateIso ->
+                    val replaced = state.tasks.map { if (it.id == target.id) target else it }
+                    persist(state.copy(tasks = TaktDates.completeTaskListDetached(replaced, target.id, dateIso, forceDone = true)))
+                },
                 onDismiss = { editorTask = null }
             )
         }
@@ -2031,12 +2212,17 @@ fun TaktApp(
                         scope.launch {
                             cloudBusy = true
                             cloudStatusMsg = ""
-                            val payload = repo.exportJson(state)
+                            val importedCount = syncInboxFromSupabase(notifyOnSuccess = false)
+                            val payload = repo.exportJson(latestState)
                             when (val res = supabase.uploadBackup(payload)) {
                                 is CloudResult.Ok -> {
                                     cloudSession = supabase.loadSession()
                                     cloudStatusIsError = false
-                                    cloudStatusMsg = if (isAr) "تم حفظ النسخة في السحابة بنجاح" else "Cloud backup saved"
+                                    cloudStatusMsg = if (isAr) {
+                                        if (importedCount > 0) "تم استيراد $importedCount مهمة وحفظ النسخة في السحابة" else "تم حفظ النسخة في السحابة بنجاح"
+                                    } else {
+                                        if (importedCount > 0) "Imported $importedCount task(s) & backed up" else "Cloud backup saved"
+                                    }
                                 }
                                 is CloudResult.Err -> {
                                     cloudStatusIsError = true
@@ -2081,6 +2267,7 @@ fun TaktApp(
                                     cloudStatusMsg = res.message
                                 }
                             }
+                            syncInboxFromSupabase(notifyOnSuccess = true)
                             cloudBusy = false
                         }
                     }
@@ -2540,7 +2727,7 @@ fun TaktApp(
                                     ) { Text(if (isAr) "تأجيل" else "Snooze", color = Color.White) }
                                     Button(
                                         onClick = {
-                                            persist(state.copy(tasks = state.tasks.map { if (it.id == rTask.id) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it }))
+                                            persist(state.copy(tasks = TaktDates.completeTaskListDetached(state.tasks, rTask.id, todayIso, forceDone = true)))
                                             reminderPopupTask = null
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TaktPurple),

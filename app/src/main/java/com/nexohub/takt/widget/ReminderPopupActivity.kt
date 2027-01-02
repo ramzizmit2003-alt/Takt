@@ -394,9 +394,7 @@ class ReminderPopupActivity : ComponentActivity() {
                                             } else if (taskId != null) {
                                                 repo.saveState(
                                                     cur.copy(
-                                                        tasks = cur.tasks.map {
-                                                            if (it.id == taskId) TaktDates.toggleTaskCompletion(it, todayIso, forceDone = true) else it
-                                                        }
+                                                        tasks = TaktDates.completeTaskListDetached(cur.tasks, taskId, todayIso, forceDone = true)
                                                     )
                                                 )
                                                 nm.cancel(notifId)

@@ -7,7 +7,7 @@
         android:shortcutShortLabel="@string/shortcut_add_task">
         <intent
             android:action="com.nexohub.takt.ACTION_QUICK_ADD"
-            android:targetPackage="com.nexohub.takt"
+            android:targetPackage="com.nexohub.takt.app"
             android:targetClass="com.nexohub.takt.widget.QuickAddOverlayActivity" />
     </shortcut>
     <shortcut
@@ -17,7 +17,7 @@
         android:shortcutShortLabel="@string/shortcut_today">
         <intent
             android:action="com.nexohub.takt.ACTION_OPEN_TODAY"
-            android:targetPackage="com.nexohub.takt"
+            android:targetPackage="com.nexohub.takt.app"
             android:targetClass="com.nexohub.takt.MainActivity" />
     </shortcut>
     <shortcut
@@ -27,7 +27,7 @@
         android:shortcutShortLabel="@string/shortcut_calendar">
         <intent
             android:action="com.nexohub.takt.ACTION_OPEN_CALENDAR"
-            android:targetPackage="com.nexohub.takt"
+            android:targetPackage="com.nexohub.takt.app"
             android:targetClass="com.nexohub.takt.MainActivity" />
     </shortcut>
 </shortcuts>

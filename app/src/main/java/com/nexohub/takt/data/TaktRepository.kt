@@ -14,7 +14,13 @@ class TaktRepository(private val context: Context) {
         val healed = parsed.tasks.map { t ->
             if (t.repeatRule != RepeatRule.NONE && t.completed) t.copy(completed = false) else t
         }
-        return if (healed != parsed.tasks) parsed.copy(tasks = healed) else parsed
+        val hasUpperHealth = parsed.lists.any { it.equals("Health", ignoreCase = true) && it != "Health" }
+        val hasHealthTasks = healed.any { it.listName == "Health" }
+        val cleanedLists = if (hasUpperHealth && !hasHealthTasks) parsed.lists.filterNot { it == "Health" } else parsed.lists
+        val cleanedMetas = if (hasUpperHealth && !hasHealthTasks) parsed.listMetas.filterNot { it.name == "Health" } else parsed.listMetas
+        return if (healed != parsed.tasks || cleanedLists != parsed.lists || cleanedMetas != parsed.listMetas) {
+            parsed.copy(tasks = healed, lists = cleanedLists, listMetas = cleanedMetas)
+        } else parsed
     }
 
     fun saveState(state: TaktState) {
@@ -55,6 +61,9 @@ class TaktRepository(private val context: Context) {
                     tags = (existing.tags + inc.tags).distinct(),
                     completedDates = (existing.completedDates + inc.completedDates).distinct(),
                     excludedDates = (existing.excludedDates + inc.excludedDates).distinct(),
+                    subtaskDoneDates = (existing.subtaskDoneDates.keys + inc.subtaskDoneDates.keys).associateWith { sid ->
+                        ((existing.subtaskDoneDates[sid] ?: emptyList()) + (inc.subtaskDoneDates[sid] ?: emptyList())).distinct()
+                    },
                     completed = existing.completed || inc.completed,
                     focusedMinutes = maxOf(existing.focusedMinutes, inc.focusedMinutes)
                 )
@@ -206,6 +215,13 @@ class TaktRepository(private val context: Context) {
             o.put("repeatEndCount", t.repeatEndCount)
             o.put("excludedDates", JSONArray(t.excludedDates))
             o.put("completedDates", JSONArray(t.completedDates))
+            if (t.subtaskDoneDates.isNotEmpty()) {
+                val sddObj = JSONObject()
+                t.subtaskDoneDates.forEach { (sid, dates) ->
+                    if (dates.isNotEmpty()) sddObj.put(sid, JSONArray(dates.distinct()))
+                }
+                o.put("subtaskDoneDates", sddObj)
+            }
             o.put("tags", JSONArray(t.tags))
             o.put("focusedMinutes", t.focusedMinutes)
             if (t.parentTaskId != null) o.put("parentTaskId", t.parentTaskId)
@@ -434,6 +450,15 @@ class TaktRepository(private val context: Context) {
                     repeatEndCount = o.optInt("repeatEndCount", 0),
                     excludedDates = readStringList(o.optJSONArray("excludedDates")),
                     completedDates = readStringList(o.optJSONArray("completedDates")),
+                    subtaskDoneDates = o.optJSONObject("subtaskDoneDates")?.let { sddObj ->
+                        val map = linkedMapOf<String, List<String>>()
+                        val keys = sddObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            map[k] = readStringList(sddObj.optJSONArray(k))
+                        }
+                        map
+                    } ?: emptyMap(),
                     tags = readStringList(o.optJSONArray("tags")),
                     subtasks = subs,
                     focusedMinutes = o.optInt("focusedMinutes", 0),

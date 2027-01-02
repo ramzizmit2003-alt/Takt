@@ -8,11 +8,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.nexohub.takt"
+        applicationId = "com.nexohub.takt.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 69
-        versionName = "3.6.0"
+        versionCode = 82
+        versionName = "3.6.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

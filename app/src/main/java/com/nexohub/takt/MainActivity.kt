@@ -1,5 +1,9 @@
 package com.nexohub.takt
 
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -18,6 +22,8 @@ import com.nexohub.takt.data.TaktRepository
 import com.nexohub.takt.ui.TaktApp
 import com.nexohub.takt.widget.TaktWidgetProvider
 import kotlinx.coroutines.launch
+import java.io.PrintWriter
+import java.io.StringWriter
 
 class MainActivity : ComponentActivity() {
     private var openQuickAdd by mutableStateOf(false)
@@ -27,6 +33,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashCatcher()
         val repo = TaktRepository(this)
         supabase = SupabaseAuthAndSync(this)
         val initialState = repo.loadState()
@@ -45,6 +52,40 @@ class MainActivity : ComponentActivity() {
                 onStateSaved = { TaktWidgetProvider.refreshAll(this) }
             )
         }
+        showLastCrashIfAny()
+    }
+
+    private fun installCrashCatcher() {
+        val prefs = getSharedPreferences("takt_crash_log", Context.MODE_PRIVATE)
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val trace = sw.toString().take(4000)
+                prefs.edit().putString("last_crash", trace).commit()
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun showLastCrashIfAny() {
+        val prefs = getSharedPreferences("takt_crash_log", Context.MODE_PRIVATE)
+        val last = prefs.getString("last_crash", null) ?: return
+        if (last.isBlank()) return
+        AlertDialog.Builder(this)
+            .setTitle("Takt Crash Log")
+            .setMessage(last)
+            .setPositiveButton("Copy") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Takt Crash", last))
+                Toast.makeText(this, "Copied crash log", Toast.LENGTH_SHORT).show()
+                prefs.edit().remove("last_crash").apply()
+            }
+            .setNegativeButton("Clear") { _, _ ->
+                prefs.edit().remove("last_crash").apply()
+            }
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {
