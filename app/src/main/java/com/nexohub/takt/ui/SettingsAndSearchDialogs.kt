@@ -201,7 +201,6 @@ fun SettingsDialog(
                             }
                         }
 
-                        SettingsRow(Icons.Default.ViewCarousel, if (isAr) "شريط التبويبات" else "Tab Bar") { section = 1 }
                         SettingsRow(Icons.Default.TextFields, if (isAr) "العرض والخط" else "Display") { section = 2 }
                         SettingsRow(Icons.Default.Schedule, if (isAr) "التاريخ والوقت (ميلادي فقط)" else "Date & Time") { section = 3 }
                         SettingsRow(Icons.Default.Notifications, if (isAr) "الأصوات والتنبيهات" else "Sounds & Notifications") { section = 4 }
@@ -274,54 +273,6 @@ fun SettingsDialog(
                                 modifier = Modifier.align(Alignment.CenterHorizontally)
                             ) {
                                 Text(if (isAr) "تسجيل الخروج" else "Sign Out", color = Color(0xFFEF4444))
-                            }
-                        }
-                    }
-
-                    1 -> {
-                        Text(if (isAr) "الحد الأقصى للتبويبات" else "Max number of tabs", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(4, 5).forEach { mx ->
-                                FilterChip(
-                                    selected = s.maxTabs == mx,
-                                    onClick = { onUpdateSettings(s.copy(maxTabs = mx)) },
-                                    label = { Text("$mx") }
-                                )
-                            }
-                        }
-                        s.tabOrder.forEachIndexed { idx, tab ->
-                            val vis = tab in s.visibleTabs
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = vis,
-                                    onCheckedChange = { checked ->
-                                        val next = if (checked) (s.visibleTabs + tab).distinct()
-                                        else if (s.visibleTabs.size > 1) s.visibleTabs - tab else s.visibleTabs
-                                        onUpdateSettings(s.copy(visibleTabs = next))
-                                    }
-                                )
-                                Text(if (isAr) tab.labelAr else tab.labelEn, modifier = Modifier.weight(1f))
-                                IconButton(onClick = {
-                                    if (idx > 0) {
-                                        val ml = s.tabOrder.toMutableList()
-                                        val tmp = ml[idx - 1]; ml[idx - 1] = ml[idx]; ml[idx] = tmp
-                                        onUpdateSettings(s.copy(tabOrder = ml))
-                                    }
-                                }) { Icon(Icons.Default.ArrowUpward, null, modifier = Modifier.size(18.dp)) }
-                                IconButton(onClick = {
-                                    if (idx < s.tabOrder.lastIndex) {
-                                        val ml = s.tabOrder.toMutableList()
-                                        val tmp = ml[idx + 1]; ml[idx + 1] = ml[idx]; ml[idx] = tmp
-                                        onUpdateSettings(s.copy(tabOrder = ml))
-                                    }
-                                }) { Icon(Icons.Default.ArrowDownward, null, modifier = Modifier.size(18.dp)) }
                             }
                         }
                     }
