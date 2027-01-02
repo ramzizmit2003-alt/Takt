@@ -37,6 +37,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import com.nexohub.takt.data.*
 import com.nexohub.takt.ui.theme.TaktPurple
+import com.nexohub.takt.data.AppUpdater
 import com.nexohub.takt.ui.theme.TaktPurpleGlow
 
 @Composable
@@ -55,6 +56,7 @@ fun SettingsDialog(
     onToggleAutoSync: (Boolean) -> Unit = {},
     onCloudBackupNow: () -> Unit = {},
     onCloudRestoreMerge: () -> Unit = {},
+    onCheckForUpdate: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val s = state.settings
@@ -242,6 +244,28 @@ fun SettingsDialog(
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (isAr) "استعادة" else "Restore JSON", fontSize = 12.sp)
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable { onCheckForUpdate() }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, null, tint = TaktPurple, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isAr) "التحقق من التحديثات" else "Check for Updates", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(
+                                    (if (isAr) "الإصدار الحالي: " else "Current version: ") + "v${AppUpdater.currentVersionName(ctx)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         if (state.user.signedIn) {

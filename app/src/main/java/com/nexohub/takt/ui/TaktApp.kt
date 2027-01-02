@@ -349,6 +349,40 @@ fun TaktApp(
         }
     }
     var showSettings by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<RemoteAppUpdate?>(null) }
+    var updateCheckBusy by remember { mutableStateOf(false) }
+
+    fun triggerUpdateCheck(manual: Boolean) {
+        if (updateCheckBusy) return
+        updateCheckBusy = true
+        scope.launch {
+            val res = AppUpdater.checkForUpdate(ctx)
+            updateCheckBusy = false
+            res.onSuccess { upd ->
+                if (upd != null) {
+                    availableUpdate = upd
+                } else if (manual) {
+                    android.widget.Toast.makeText(
+                        ctx,
+                        if (state.settings.language == "ar") "أنت على آخر إصدار (${AppUpdater.currentVersionName(ctx)})" else "You're up to date (v${AppUpdater.currentVersionName(ctx)})",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    android.widget.Toast.makeText(
+                        ctx,
+                        (if (state.settings.language == "ar") "تعذر التحقق من التحديثات: " else "Update check failed: ") + (err.message ?: ""),
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        triggerUpdateCheck(manual = false)
+    }
     var showSearch by remember { mutableStateOf(false) }
 
     // Active Drawer Filter state
@@ -2272,7 +2306,16 @@ fun TaktApp(
                         }
                     }
                 },
+                onCheckForUpdate = { triggerUpdateCheck(manual = true) },
                 onDismiss = { showSettings = false }
+            )
+        }
+
+        availableUpdate?.let { upd ->
+            AppUpdateDialog(
+                update = upd,
+                isAr = isAr,
+                onDismiss = { availableUpdate = null }
             )
         }
 
