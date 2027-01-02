@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import com.nexohub.takt.data.AppTab
 import com.nexohub.takt.data.CloudResult
 import com.nexohub.takt.data.HabitCsvWorker
+import com.nexohub.takt.data.UpdateCheckWorker
 import com.nexohub.takt.data.SupabaseAuthAndSync
 import com.nexohub.takt.data.TaktRepository
 import com.nexohub.takt.ui.TaktApp
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
         supabase = SupabaseAuthAndSync(this)
         val initialState = repo.loadState()
         HabitCsvWorker.schedule(this, initialState.settings.autoWeeklyHabitCsv)
+        UpdateCheckWorker.schedule(this)
         handleIncomingIntent(intent)
 
         setContent {

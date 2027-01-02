@@ -40,6 +40,37 @@ data class RemoteAppUpdate(
 object AppUpdater {
     private const val APP_ID = "takt"
     private const val UPDATES_TABLE = "app_updates"
+    private const val PREFS_NAME = "takt_updater"
+    private const val KEY_DL_CODE = "downloaded_version_code"
+    private const val KEY_NOTIF_CODE = "notified_version_code"
+    private const val APK_FILE_NAME = "Takt-update.apk"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun apkFile(context: Context): File {
+        val dir = File(context.cacheDir, "updates")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, APK_FILE_NAME)
+    }
+
+    fun getReadyApkFile(context: Context, versionCode: Int): File? {
+        val savedCode = prefs(context).getInt(KEY_DL_CODE, -1)
+        val f = apkFile(context)
+        return if (savedCode == versionCode && f.exists() && f.length() > 1_000_000L) f else null
+    }
+
+    fun markDownloaded(context: Context, versionCode: Int) {
+        prefs(context).edit().putInt(KEY_DL_CODE, versionCode).apply()
+    }
+
+    fun shouldNotify(context: Context, versionCode: Int): Boolean {
+        return prefs(context).getInt(KEY_NOTIF_CODE, -1) != versionCode
+    }
+
+    fun markNotified(context: Context, versionCode: Int) {
+        prefs(context).edit().putInt(KEY_NOTIF_CODE, versionCode).apply()
+    }
 
     fun currentVersionCode(context: Context): Int {
         return try {
@@ -127,13 +158,13 @@ object AppUpdater {
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
+        versionCode: Int = -1,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
-            val updatesDir = File(context.cacheDir, "updates")
-            if (!updatesDir.exists()) updatesDir.mkdirs()
-            val outFile = File(updatesDir, "Takt-update.apk")
-            if (outFile.exists()) outFile.delete()
+            val outFile = apkFile(context)
+            val tmpFile = File(outFile.parentFile, "$APK_FILE_NAME.tmp")
+            if (tmpFile.exists()) tmpFile.delete()
 
             val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -150,7 +181,7 @@ object AppUpdater {
             val total = conn.contentLengthLong
             var downloaded = 0L
             conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { output ->
+                FileOutputStream(tmpFile).use { output ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buf)
@@ -165,6 +196,15 @@ object AppUpdater {
                 }
             }
             conn.disconnect()
+
+            if (outFile.exists()) outFile.delete()
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            if (versionCode > 0) {
+                markDownloaded(context, versionCode)
+            }
             onProgress(1f)
             Result.success(outFile)
         } catch (e: Exception) {
@@ -208,7 +248,9 @@ fun AppUpdateDialog(
     val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var downloadedFile by remember { mutableStateOf<File?>(null) }
+    var downloadedFile by remember(update.versionCode) {
+        mutableStateOf(AppUpdater.getReadyApkFile(ctx, update.versionCode))
+    }
     var errorMsg by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -216,7 +258,11 @@ fun AppUpdateDialog(
         icon = { Icon(Icons.Default.SystemUpdate, null, tint = TaktPurple) },
         title = {
             Text(
-                if (isAr) "تحديث جديد متوفر (${update.versionName})" else "Update available (v${update.versionName})",
+                if (downloadedFile != null) {
+                    if (isAr) "التحديث جاهز للتثبيت (${update.versionName})" else "Update ready to install (v${update.versionName})"
+                } else {
+                    if (isAr) "تحديث جديد متوفر (${update.versionName})" else "Update available (v${update.versionName})"
+                },
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp
             )
@@ -241,6 +287,13 @@ fun AppUpdateDialog(
                             modifier = Modifier.padding(10.dp)
                         )
                     }
+                }
+                if (downloadedFile != null && !downloading) {
+                    Text(
+                        if (isAr) "تم تحميل التحديث في الخلفية — جاهز للتثبيت فوراً." else "Downloaded in background — ready to install now.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF10B981)
+                    )
                 }
                 if (downloading) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -278,9 +331,11 @@ fun AppUpdateDialog(
                         downloading = true
                         errorMsg = ""
                         scope.launch {
-                            val res = AppUpdater.downloadApk(ctx, update.apkUrl) { p ->
-                                progress = p
-                            }
+                            val res = AppUpdater.downloadApk(
+                                ctx,
+                                update.apkUrl,
+                                versionCode = update.versionCode
+                            ) { p -> progress = p }
                             downloading = false
                             res.onSuccess { file ->
                                 downloadedFile = file
