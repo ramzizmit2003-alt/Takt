@@ -890,7 +890,7 @@ fun GlobalSearchDialog(
         if (q.isBlank()) emptyList()
         else state.tags.filter { it.contains(q, ignoreCase = true) }
     }
-    val totalCount = matchedTasks.size + matchedLists.size + matchedTags.size
+    val totalCount = matchedTasks.size + matchedLists.size
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -916,7 +916,7 @@ fun GlobalSearchDialog(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text(if (isAr) "ابحث في المهام، القوائم، الوسوم..." else "Search tasks, tags, lists...") },
+                        placeholder = { Text(if (isAr) "ابحث في المهام والقوائم..." else "Search tasks, lists...") },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = TaktPurpleGlow) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
@@ -948,7 +948,7 @@ fun GlobalSearchDialog(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                if (isAr) "اكتب كلمة للبحث في المهام والقوائم والوسوم" else "Type a keyword to search tasks, lists, and tags",
+                                if (isAr) "اكتب كلمة للبحث في المهام والقوائم" else "Type a keyword to search tasks and lists",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1029,24 +1029,6 @@ fun GlobalSearchDialog(
                                         Text(meta?.icon ?: "📋", fontSize = 16.sp)
                                         Spacer(Modifier.width(10.dp))
                                         Text(highlightSearchText(ln, q), fontSize = 14.sp)
-                                    }
-                                }
-                            }
-                        }
-                        if (matchedTags.isNotEmpty()) {
-                            item {
-                                Text(if (isAr) "الوسوم" else "Tags", fontSize = 12.sp, color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
-                            }
-                            items(matchedTags) { tg ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth().clickable { onPickTag(tg); onDismiss() }
-                                ) {
-                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("#", color = TaktPurpleGlow, fontWeight = FontWeight.Bold)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(highlightSearchText(tg, q), fontSize = 14.sp)
                                     }
                                 }
                             }

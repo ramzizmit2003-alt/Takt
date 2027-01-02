@@ -197,9 +197,7 @@ fun TaskEditorSheet(
     var showFlagMenu by remember { mutableStateOf(false) }
     var showDateSheet by remember { mutableStateOf(false) }
     var showQuickTimeDialog by remember { mutableStateOf(false) }
-    var showTagBar by remember { mutableStateOf(false) }
     var showRichBar by remember { mutableStateOf(false) }
-    var tagInput by remember { mutableStateOf("") }
     var newSubtask by remember { mutableStateOf("") }
     var focusedDescLineIdx by remember { mutableStateOf<Int?>(null) }
     var pendingFocusLineIdx by remember { mutableStateOf<Int?>(null) }
@@ -400,10 +398,6 @@ fun TaskEditorSheet(
                 }
 
                 Spacer(Modifier.weight(1f))
-
-                IconButton(onClick = { showTagBar = !showTagBar }) {
-                    Icon(Icons.Default.Tag, contentDescription = "Tags", tint = if (showTagBar) TaktPurple else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
 
                 Box {
                     IconButton(onClick = { showOverflow = true }) {
@@ -620,22 +614,6 @@ fun TaskEditorSheet(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Tags chips
-                if (task.tags.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        task.tags.forEach { tg ->
-                            AssistChip(
-                                onClick = { updateTask(task.copy(tags = task.tags - tg)) },
-                                label = { Text("#$tg", fontSize = 12.sp) },
-                                trailingIcon = { Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp)) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
 
                 // Linked Parent Task badge with Unlink action
                 if (task.parentTaskId != null && !parentTaskTitle.isNullOrBlank()) {
@@ -1174,50 +1152,6 @@ fun TaskEditorSheet(
                 }
             }
 
-            // Inline tag picker above toolbar
-            if (showTagBar) {
-                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        val suggestions = allTags.filter { it.contains(tagInput, ignoreCase = true) && it !in task.tags }
-                        if (suggestions.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                suggestions.forEach { sg ->
-                                    SuggestionChip(
-                                        onClick = {
-                                            updateTask(task.copy(tags = (task.tags + sg).distinct()))
-                                            tagInput = ""
-                                        },
-                                        label = { Text("#$sg") }
-                                    )
-                                }
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = tagInput,
-                                onValueChange = { tagInput = it },
-                                placeholder = { Text(if (isAr) "أدخل وسماً..." else "Input a tag...") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            IconButton(onClick = {
-                                val clean = tagInput.trim().removePrefix("#")
-                                if (clean.isNotBlank()) {
-                                    onAddTag(clean)
-                                    updateTask(task.copy(tags = (task.tags + clean).distinct()))
-                                    tagInput = ""
-                                }
-                            }) {
-                                Icon(Icons.Default.AddCircle, null, tint = TaktPurple)
-                            }
-                        }
-                    }
-                }
-            }
 
             // Simplified Rich Text Toolbar (B, Highlight, Checkbox, Bullet, Numbered, Timestamp, Undo/Redo)
             if (showRichBar) {

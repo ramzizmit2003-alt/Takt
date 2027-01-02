@@ -569,8 +569,7 @@ fun TaktApp(
 
                         // Pinned Lists & Tags quick tiles
                         val pinnedLists = state.listMetas.filter { it.pinned && it.name in state.lists }
-                        val pinnedTags = state.tagMetas.filter { it.pinned && it.name in state.tags }
-                        if (pinnedLists.isNotEmpty() || pinnedTags.isNotEmpty()) {
+                        if (pinnedLists.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -600,30 +599,6 @@ fun TaktApp(
                                         }
                                         Spacer(Modifier.height(3.dp))
                                         Text(pm.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                                pinnedTags.forEach { pt ->
-                                    val c = runCatching { parseHexColor(pt.colorHex) }.getOrDefault(TaktPurpleGlow)
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .width(62.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                activeTagFilter = pt.name; activeSmartList = null; activeListFilter = null; activeCustomFilter = null
-                                                currentTab = AppTab.TASKS
-                                                scope.launch { drawerState.close() }
-                                            }
-                                            .padding(vertical = 4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(c.copy(alpha = 0.2f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("#", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c)
-                                        }
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(pt.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -672,62 +647,6 @@ fun TaktApp(
                                 )
                             }
 
-                            if (state.tags.isNotEmpty()) {
-                                item {
-                                    Text(if (isAr) "الوسوم" else "Tags", fontSize = 11.sp, color = TaktPurpleGlow, modifier = Modifier.padding(start = 12.dp, top = 8.dp))
-                                }
-                                items(state.tags) { tg ->
-                                    val tMeta = state.tagMetas.find { it.name == tg }
-                                    val tColor = runCatching { parseHexColor(tMeta?.colorHex ?: "#A78BFA") }.getOrDefault(TaktPurpleGlow)
-                                    var tgMenu by remember { mutableStateOf(false) }
-                                    NavigationDrawerItem(
-                                        selected = activeTagFilter == tg,
-                                        onClick = {
-                                            activeTagFilter = tg; activeSmartList = null; activeListFilter = null; activeCustomFilter = null
-                                            currentTab = AppTab.TASKS
-                                            scope.launch { drawerState.close() }
-                                        },
-                                        label = {
-                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                Text("#", color = tColor, fontWeight = FontWeight.Bold)
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(tg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Box {
-                                                    IconButton(onClick = { tgMenu = true }, modifier = Modifier.size(28.dp)) {
-                                                        Icon(Icons.Default.MoreVert, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
-                                                    DropdownMenu(expanded = tgMenu, onDismissRequest = { tgMenu = false }) {
-                                                        DropdownMenuItem(
-                                                            text = { Text(if (isAr) "تعديل" else "Edit") },
-                                                            onClick = { tgMenu = false; editingTagName = tg; showAddTagDialog = true }
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text(if (tMeta?.pinned == true) (if (isAr) "إلغاء التثبيت" else "Unpin") else (if (isAr) "تثبيت" else "Pin")) },
-                                                            onClick = {
-                                                                tgMenu = false
-                                                                val cur = tMeta ?: TagMeta(name = tg)
-                                                                val rest = state.tagMetas.filterNot { it.name == tg }
-                                                                persist(state.copy(tagMetas = rest + cur.copy(pinned = !cur.pinned)))
-                                                            }
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text(if (isAr) "حذف" else "Delete", color = Color(0xFFEF4444)) },
-                                                            onClick = {
-                                                                tgMenu = false
-                                                                if (activeTagFilter == tg) { activeTagFilter = null; activeSmartList = SmartListType.TODAY }
-                                                                persist(state.copy(
-                                                                    tags = state.tags.filterNot { it == tg },
-                                                                    tagMetas = state.tagMetas.filterNot { it.name == tg }
-                                                                ))
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
-                            }
 
                             if (state.filters.isNotEmpty()) {
                                 item {
@@ -964,11 +883,6 @@ fun TaktApp(
                                     onClick = { showDrawerAddMenu = false; showAddFilterDialog = true }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(if (isAr) "وسم" else "Tag") },
-                                    leadingIcon = { Icon(Icons.Default.Tag, null) },
-                                    onClick = { showDrawerAddMenu = false; editingTagName = null; showAddTagDialog = true }
-                                )
-                                DropdownMenuItem(
                                     text = { Text(if (isAr) "مجلد" else "Folder") },
                                     leadingIcon = { Icon(Icons.Default.Folder, null) },
                                     onClick = { showDrawerAddMenu = false; editingFolderName = null; showAddFolderDialog = true }
@@ -1038,11 +952,6 @@ fun TaktApp(
                                             leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(18.dp)) },
                                             text = { Text("Set Priority") },
                                             onClick = { showMultiMoreMenu = false; showMultiPriorityDialog = true }
-                                        )
-                                        DropdownMenuItem(
-                                            leadingIcon = { Icon(Icons.Default.Tag, null, modifier = Modifier.size(18.dp)) },
-                                            text = { Text("Tags") },
-                                            onClick = { showMultiMoreMenu = false; showMultiTagsDialog = true }
                                         )
                                         DropdownMenuItem(
                                             leadingIcon = { Icon(Icons.Default.AccountTree, null, modifier = Modifier.size(18.dp)) },
@@ -1334,14 +1243,13 @@ fun TaktApp(
                                                     )
                                                 }
                                                 val rowParentTitle = t.parentTaskId?.let { pid -> state.tasks.find { it.id == pid }?.title }
-                                                if (showDetails && (t.description.isNotBlank() || t.tags.isNotEmpty() || t.focusedMinutes > 0 || !rowParentTitle.isNullOrBlank())) {
+                                                if (showDetails && (t.description.isNotBlank() || t.focusedMinutes > 0 || !rowParentTitle.isNullOrBlank())) {
                                                     if (t.description.isNotBlank() && !state.settings.hideNote) {
                                                         Text(t.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     }
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         Text(t.listName, fontSize = 10.sp, color = TaktPurpleGlow)
                                                         if (!rowParentTitle.isNullOrBlank()) Text("↳ $rowParentTitle", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        t.tags.take(3).forEach { tg -> Text("#$tg", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                                         if (t.focusedMinutes > 0) Text("🍅${t.focusedMinutes}m", fontSize = 10.sp, color = TaktPurpleGlow)
                                                     }
                                                 }
@@ -1661,34 +1569,6 @@ fun TaktApp(
                                                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                                                 ) { showQuickAddBar = false }
                                         )
-                                        // Vertical # Tag Autocomplete popup above bar
-                                        if (tagSuggestions.isNotEmpty()) {
-                                            Surface(
-                                                tonalElevation = 8.dp,
-                                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-                                                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 260.dp)
-                                            ) {
-                                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                                    tagSuggestions.forEach { sg ->
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .clickable {
-                                                                    val range = hashMatch?.range ?: return@clickable
-                                                                    quickTitle = quickTitle.replaceRange(range, "#$sg ")
-                                                                    quickTag = sg
-                                                                }
-                                                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(Icons.Default.Tag, null, tint = TaktPurpleGlow, modifier = Modifier.size(16.dp))
-                                                            Spacer(Modifier.width(8.dp))
-                                                            Text("#$sg", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                         // Vertical ~ List Autocomplete popup above bar
                                         if (listSuggestions.isNotEmpty()) {
                                             Surface(
@@ -1783,24 +1663,6 @@ fun TaktApp(
                                                                     text = { Text(lbl) },
                                                                     onClick = { quickPriority = pr; showQuickPriorityMenu = false }
                                                                 )
-                                                            }
-                                                        }
-                                                    }
-                                                    // # Tag button inserts '#' and opens autocomplete / menu
-                                                    Box {
-                                                        IconButton(modifier = Modifier.size(34.dp), onClick = {
-                                                            if (state.tags.isNotEmpty() && !quickTitle.endsWith("#")) {
-                                                                quickTitle = if (quickTitle.isBlank() || quickTitle.endsWith(" ")) "$quickTitle#" else "$quickTitle #"
-                                                            } else {
-                                                                showQuickTagMenu = true
-                                                            }
-                                                        }) {
-                                                            Icon(Icons.Default.Tag, null, tint = if (quickTag.isNotBlank()) TaktPurpleGlow else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                                        }
-                                                        DropdownMenu(expanded = showQuickTagMenu, onDismissRequest = { showQuickTagMenu = false }) {
-                                                            DropdownMenuItem(text = { Text("No Tag") }, onClick = { quickTag = ""; showQuickTagMenu = false })
-                                                            state.tags.forEach { tg ->
-                                                                DropdownMenuItem(text = { Text("#$tg") }, onClick = { quickTag = tg; showQuickTagMenu = false })
                                                             }
                                                         }
                                                     }
@@ -2616,15 +2478,6 @@ fun TaktApp(
                             }
                         }
 
-                        if (state.tags.isNotEmpty()) {
-                            Text(if (isAr) "الوسم" else "Tag", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(selected = fTag.isBlank(), onClick = { fTag = "" }, label = { Text(if (isAr) "الكل" else "All") })
-                                state.tags.forEach { tg ->
-                                    FilterChip(selected = fTag == tg, onClick = { fTag = tg }, label = { Text("#$tg") })
-                                }
-                            }
-                        }
 
                         Text(if (isAr) "التاريخ" else "Date", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2829,100 +2682,6 @@ fun TaktApp(
             }
         }
 
-        if (showAddTagDialog) {
-            val editMeta = editingTagName?.let { nm -> state.tagMetas.find { it.name == nm } }
-            var tagName by remember(editingTagName) { mutableStateOf(editingTagName ?: "") }
-            var tagColor by remember(editingTagName) { mutableStateOf(editMeta?.colorHex ?: "#A78BFA") }
-            var parentTag by remember(editingTagName) { mutableStateOf(editMeta?.parentTag ?: "") }
-            val trimmedTag = tagName.trim()
-            val isDuplicate = trimmedTag.isNotBlank() && trimmedTag != editingTagName && state.tags.any { it.equals(trimmedTag, ignoreCase = true) }
-            val tagColors = listOf("#A78BFA", "#7C3AED", "#EC4899", "#10B981", "#F59E0B", "#EF4444", "#06B6D4", "#6366F1")
-
-            Dialog(
-                onDismissRequest = { showAddTagDialog = false; editingTagName = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showAddTagDialog = false; editingTagName = null }) { Icon(Icons.Default.Close, null) }
-                            Text(
-                                if (editingTagName == null) (if (isAr) "إضافة وسم" else "Add Tag") else (if (isAr) "تعديل الوسم" else "Edit Tag"),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                enabled = trimmedTag.isNotBlank() && !isDuplicate,
-                                onClick = {
-                                    val meta = TagMeta(name = trimmedTag, colorHex = tagColor, pinned = editMeta?.pinned ?: false, parentTag = parentTag)
-                                    if (editingTagName == null) {
-                                        persist(state.copy(tags = state.tags + trimmedTag, tagMetas = state.tagMetas + meta))
-                                    } else {
-                                        val old = editingTagName ?: trimmedTag
-                                        persist(state.copy(
-                                            tags = state.tags.map { if (it == old) trimmedTag else it },
-                                            tagMetas = state.tagMetas.filterNot { it.name == old || it.name == trimmedTag } + meta,
-                                            tasks = state.tasks.map { t -> t.copy(tags = t.tags.map { if (it == old) trimmedTag else it }) }
-                                        ))
-                                    }
-                                    showAddTagDialog = false
-                                    editingTagName = null
-                                }
-                            ) { Icon(Icons.Default.Check, null, tint = if (trimmedTag.isNotBlank() && !isDuplicate) TaktPurple else Color.Gray) }
-                        }
-
-                        OutlinedTextField(
-                            value = tagName,
-                            onValueChange = { tagName = it },
-                            label = { Text(if (isAr) "اسم الوسم" else "Tag name") },
-                            isError = isDuplicate,
-                            supportingText = {
-                                if (isDuplicate) Text(if (isAr) "هذا الوسم موجود مسبقاً" else "This tag name already exists")
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(if (isAr) "اللون" else "Color", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    tagColors.forEach { hx ->
-                                        val c = runCatching { parseHexColor(hx) }.getOrDefault(TaktPurpleGlow)
-                                        Box(
-                                            modifier = Modifier.size(28.dp).clip(CircleShape).background(c)
-                                                .border(if (tagColor == hx) 2.5.dp else 0.dp, if (tagColor == hx) Color.White else Color.Transparent, CircleShape)
-                                                .clickable { tagColor = hx }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        val parentCandidates = state.tags.filter { it != editingTagName && it != trimmedTag }
-                        if (parentCandidates.isNotEmpty()) {
-                            Text(if (isAr) "الوسم الأب" else "Parent Tag", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(selected = parentTag.isBlank(), onClick = { parentTag = "" }, label = { Text(if (isAr) "بدون" else "None") })
-                                parentCandidates.forEach { pt ->
-                                    FilterChip(selected = parentTag == pt, onClick = { parentTag = pt }, label = { Text("#$pt") })
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
     // --- Quick-Add Date | Duration Sheet ---
     if (showQuickDateSheet) {
@@ -3328,49 +3087,5 @@ fun TaktApp(
         )
     }
 
-    // --- Multi-Select Tags Dialog ---
-    if (showMultiTagsDialog) {
-        var newTagInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showMultiTagsDialog = false },
-            title = { Text("Add Tag") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newTagInput,
-                        onValueChange = { newTagInput = it },
-                        placeholder = { Text("Input a tag") },
-                        singleLine = true
-                    )
-                    state.tags.forEach { tg ->
-                        TextButton(
-                            onClick = {
-                                persist(state.copy(tasks = state.tasks.map {
-                                    if (it.id in selectedIds) it.copy(tags = (it.tags + tg).distinct()) else it
-                                }))
-                                selectedIds = emptySet()
-                                showMultiTagsDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("#$tg", modifier = Modifier.fillMaxWidth()) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val tg = newTagInput.trim().removePrefix("#")
-                    if (tg.isNotBlank()) {
-                        persist(state.copy(
-                            tasks = state.tasks.map { if (it.id in selectedIds) it.copy(tags = (it.tags + tg).distinct()) else it },
-                            tags = (state.tags + tg).distinct()
-                        ))
-                    }
-                    selectedIds = emptySet()
-                    showMultiTagsDialog = false
-                }) { Text("OK", color = TaktPurpleGlow, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { showMultiTagsDialog = false }) { Text("CANCEL") } }
-        )
-    }
     }
 }
