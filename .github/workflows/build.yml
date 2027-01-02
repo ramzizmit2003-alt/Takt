@@ -95,7 +95,7 @@ jobs:
             exit 0
           fi
           APK_PATH="app/build/outputs/apk/debug/Takt-v${VERSION_NAME}.apk"
-          STORAGE_PATH="takt/Takt-v${VERSION_NAME}.apk"
+          STORAGE_PATH="takt/latest.apk"
           PUBLIC_URL="${SUPABASE_URL}/storage/v1/object/public/apk-releases/${STORAGE_PATH}"
           CHANGELOG=$(git log -1 --pretty=%s)
 
